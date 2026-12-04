@@ -3026,7 +3026,7 @@
             studentId: $("regSid").value.trim(),
             email: $("regEmail").value.trim(),
             phone: $("regPhone").value.trim(),
-            school: $("regSchool").value,
+            school: "Cebu Technological University - Daanbantayan Campus",
             program: $("regProgram").value.trim(),
             password: $("regPass").value
           }
