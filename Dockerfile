@@ -1,8 +1,15 @@
-FROM php:8.2-cli
+FROM php:8.2-apache
 
-RUN docker-php-ext-install pdo_mysql mysql
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends default-mysql-client \
+    && rm -rf /var/lib/apt/lists/* \
+    && docker-php-ext-install pdo_mysql
 
-WORKDIR /app
-COPY . .
+WORKDIR /var/www/html
+COPY . /var/www/html
+COPY railway-entrypoint.sh /usr/local/bin/railway-entrypoint
 
-CMD php -S 0.0.0.0:8080 -t .
+RUN chmod +x /usr/local/bin/railway-entrypoint
+
+EXPOSE 8080
+ENTRYPOINT ["railway-entrypoint"]

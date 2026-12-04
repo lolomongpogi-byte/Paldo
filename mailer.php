@@ -1,16 +1,7 @@
 <?php
 
-$localMailConfig = [];
-$localMailConfigPath = __DIR__ . '/private_uploads/.mail.env.php';
-if (is_file($localMailConfigPath)) {
-    $loadedMailConfig = require $localMailConfigPath;
-    if (is_array($loadedMailConfig)) {
-        $localMailConfig = $loadedMailConfig;
-    }
-}
-
-define('GMAIL_USER',         getenv('PALDO_GMAIL_USER') ?: (string)($localMailConfig['GMAIL_USER'] ?? ''));
-define('GMAIL_APP_PASSWORD', getenv('PALDO_GMAIL_APP_PASSWORD') ?: (string)($localMailConfig['GMAIL_APP_PASSWORD'] ?? ''));
+define('GMAIL_USER',         (string)(getenv('PALDO_GMAIL_USER') ?: ''));
+define('GMAIL_APP_PASSWORD', (string)(getenv('PALDO_GMAIL_APP_PASSWORD') ?: ''));
 define('MAIL_FROM_NAME',     'Paldo Rental System (CTU)');
 
 function send_gmail(string $to, string $toName, string $subject, string $htmlBody): bool {

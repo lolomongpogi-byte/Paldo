@@ -29,11 +29,14 @@ function database(): PDO
         return $connection;
     }
 
-    $server = getenv('CTU_DB_HOST') ?: '127.0.0.1';
-    $dbname = getenv('CTU_DB_NAME') ?: 'ctu_bsit_rentals';
-    $username = getenv('CTU_DB_USER') ?: 'root';
+    $server = getenv('CTU_DB_HOST') ?: (getenv('MYSQLHOST') ?: '127.0.0.1');
+    $dbname = getenv('CTU_DB_NAME') ?: (getenv('MYSQLDATABASE') ?: 'ctu_bsit_rentals');
+    $username = getenv('CTU_DB_USER') ?: (getenv('MYSQLUSER') ?: 'root');
     $password = getenv('CTU_DB_PASSWORD');
-    $port = getenv('CTU_DB_PORT') ?: '3306';
+    if ($password === false) {
+        $password = getenv('MYSQLPASSWORD');
+    }
+    $port = getenv('CTU_DB_PORT') ?: (getenv('MYSQLPORT') ?: '3306');
     if (!ctype_digit($port) || (int)$port < 1 || (int)$port > 65535) {
         error_log('Database connection failed: invalid CTU_DB_PORT.');
         respond(503, ['error' => 'Database configuration is invalid. Check CTU_DB_PORT.']);
@@ -53,7 +56,7 @@ function database(): PDO
     } catch (PDOException $exception) {
         error_log('Database connection failed: ' . $exception->getMessage());
         respond(503, [
-            'error' => 'Database unavailable. Start MySQL in XAMPP and check the local database settings.',
+            'error' => 'Database connection failed. Check the CTU_DB_* variables and MySQL service.',
         ]);
     }
 
@@ -279,9 +282,21 @@ function reject_expired_rental_requests(PDO $db): int
 
 function ensure_overdue_assessment_columns(PDO $db): void
 {
-    $db->exec('ALTER TABLE overdue_records ADD COLUMN IF NOT EXISTS assessed_amount DECIMAL(10,2) UNSIGNED NULL DEFAULT NULL');
-    $db->exec('ALTER TABLE overdue_records ADD COLUMN IF NOT EXISTS assessed_by BIGINT UNSIGNED NULL DEFAULT NULL');
-    $db->exec('ALTER TABLE overdue_records ADD COLUMN IF NOT EXISTS assessed_at TIMESTAMP NULL DEFAULT NULL');
+    $columns = [
+        'assessed_amount' => 'DECIMAL(10,2) UNSIGNED NULL DEFAULT NULL',
+        'assessed_by' => 'BIGINT UNSIGNED NULL DEFAULT NULL',
+        'assessed_at' => 'TIMESTAMP NULL DEFAULT NULL',
+    ];
+    foreach ($columns as $name => $definition) {
+        $statement = $db->prepare(
+            'SELECT COUNT(*) FROM information_schema.columns
+             WHERE table_schema = DATABASE() AND table_name = :table_name AND column_name = :column_name'
+        );
+        $statement->execute(['table_name' => 'overdue_records', 'column_name' => $name]);
+        if ((int)$statement->fetchColumn() === 0) {
+            $db->exec('ALTER TABLE overdue_records ADD COLUMN `' . $name . '` ' . $definition);
+        }
+    }
 }
 
 function rental_financial_status(PDO $db, int $rentalId, float $rentalDeposit): array

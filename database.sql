@@ -1,9 +1,3 @@
-CREATE DATABASE IF NOT EXISTS ctu_bsit_rentals
-  CHARACTER SET utf8mb4
-  COLLATE utf8mb4_unicode_ci;
-
-USE ctu_bsit_rentals;
-
 CREATE TABLE IF NOT EXISTS users (
   id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
   student_id VARCHAR(40) NOT NULL UNIQUE,
@@ -41,8 +35,6 @@ CREATE TABLE IF NOT EXISTS admin_users (
   created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
 ) ENGINE=InnoDB;
 
-ALTER TABLE admin_users ADD COLUMN IF NOT EXISTS is_active TINYINT(1) NOT NULL DEFAULT 1;
-
 INSERT INTO admin_users (id, username, full_name, email, password_hash)
 VALUES
   (1, 'admin', 'CTU BSIT Administrator', 'bsit.admin@ctu-daanbantayan.local', '$2y$10$28e4xAV7zz0mqStD5IOQFOLCMapHD19turtC32UojzL7c4A1cKnH2'),
@@ -68,10 +60,6 @@ CREATE TABLE IF NOT EXISTS inventory (
   CONSTRAINT inventory_owner_fk FOREIGN KEY (owner_user_id) REFERENCES users(id)
 ) ENGINE=InnoDB;
 
-ALTER TABLE inventory ADD COLUMN IF NOT EXISTS is_active TINYINT(1) NOT NULL DEFAULT 1;
-ALTER TABLE inventory ADD COLUMN IF NOT EXISTS owner_user_id BIGINT UNSIGNED NULL;
-ALTER TABLE inventory ADD COLUMN IF NOT EXISTS source_listing_id BIGINT UNSIGNED NULL UNIQUE;
-
 CREATE TABLE IF NOT EXISTS rentals (
   id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
   user_id BIGINT UNSIGNED NOT NULL,
@@ -89,8 +77,6 @@ CREATE TABLE IF NOT EXISTS rentals (
   INDEX rentals_user_status_idx (user_id, status),
   INDEX rentals_inventory_status_idx (inventory_id, status)
 ) ENGINE=InnoDB;
-
-ALTER TABLE rentals ADD INDEX IF NOT EXISTS rentals_status_created_idx (status, created_at);
 
 CREATE TABLE IF NOT EXISTS rental_returns (
   id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
@@ -356,28 +342,28 @@ SELECT
 WHERE NOT EXISTS (SELECT 1 FROM inventory WHERE name = 'Laboratory Gown & Safety Goggles Set');
 
 ALTER TABLE rentals MODIFY COLUMN status ENUM('pending','approved','active','returned','rejected') NOT NULL DEFAULT 'pending';
-ALTER TABLE rentals ADD COLUMN IF NOT EXISTS pickup_time VARCHAR(30) NOT NULL DEFAULT '09:00 AM';
-ALTER TABLE rentals ADD COLUMN IF NOT EXISTS return_time VARCHAR(30) NOT NULL DEFAULT '05:00 PM';
-ALTER TABLE rentals ADD COLUMN IF NOT EXISTS picked_up_at TIMESTAMP NULL DEFAULT NULL;
-ALTER TABLE system_settings ADD COLUMN IF NOT EXISTS hub_open_time VARCHAR(20) NOT NULL DEFAULT '08:00 AM';
-ALTER TABLE system_settings ADD COLUMN IF NOT EXISTS hub_close_time VARCHAR(20) NOT NULL DEFAULT '05:00 PM';
-ALTER TABLE payment_records ADD COLUMN IF NOT EXISTS void_reason VARCHAR(500) NULL;
-ALTER TABLE payment_records ADD COLUMN IF NOT EXISTS voided_by BIGINT UNSIGNED NULL;
-ALTER TABLE payment_records ADD COLUMN IF NOT EXISTS voided_at TIMESTAMP NULL DEFAULT NULL;
-ALTER TABLE overdue_records ADD COLUMN IF NOT EXISTS assessed_amount DECIMAL(10,2) UNSIGNED NULL DEFAULT NULL;
-ALTER TABLE overdue_records ADD COLUMN IF NOT EXISTS assessed_by BIGINT UNSIGNED NULL DEFAULT NULL;
-ALTER TABLE overdue_records ADD COLUMN IF NOT EXISTS assessed_at TIMESTAMP NULL DEFAULT NULL;
-ALTER TABLE damage_reports ADD COLUMN IF NOT EXISTS assessed_cost DECIMAL(10,2) UNSIGNED NULL;
-ALTER TABLE damage_reports ADD COLUMN IF NOT EXISTS assessment_notes VARCHAR(500) NULL;
-ALTER TABLE damage_reports ADD COLUMN IF NOT EXISTS assessed_by BIGINT UNSIGNED NULL;
-ALTER TABLE damage_reports ADD COLUMN IF NOT EXISTS assessed_at TIMESTAMP NULL DEFAULT NULL;
-ALTER TABLE used_item_listings ADD COLUMN IF NOT EXISTS contact_consent_at TIMESTAMP NULL DEFAULT NULL;
-ALTER TABLE used_item_listings ADD COLUMN IF NOT EXISTS listing_type ENUM('sale', 'rent') NOT NULL DEFAULT 'sale';
+ALTER TABLE rentals ADD COLUMN pickup_time VARCHAR(30) NOT NULL DEFAULT '09:00 AM';
+ALTER TABLE rentals ADD COLUMN return_time VARCHAR(30) NOT NULL DEFAULT '05:00 PM';
+ALTER TABLE rentals ADD COLUMN picked_up_at TIMESTAMP NULL DEFAULT NULL;
+ALTER TABLE system_settings ADD COLUMN hub_open_time VARCHAR(20) NOT NULL DEFAULT '08:00 AM';
+ALTER TABLE system_settings ADD COLUMN hub_close_time VARCHAR(20) NOT NULL DEFAULT '05:00 PM';
+ALTER TABLE payment_records ADD COLUMN void_reason VARCHAR(500) NULL;
+ALTER TABLE payment_records ADD COLUMN voided_by BIGINT UNSIGNED NULL;
+ALTER TABLE payment_records ADD COLUMN voided_at TIMESTAMP NULL DEFAULT NULL;
+ALTER TABLE overdue_records ADD COLUMN assessed_amount DECIMAL(10,2) UNSIGNED NULL DEFAULT NULL;
+ALTER TABLE overdue_records ADD COLUMN assessed_by BIGINT UNSIGNED NULL DEFAULT NULL;
+ALTER TABLE overdue_records ADD COLUMN assessed_at TIMESTAMP NULL DEFAULT NULL;
+ALTER TABLE damage_reports ADD COLUMN assessed_cost DECIMAL(10,2) UNSIGNED NULL;
+ALTER TABLE damage_reports ADD COLUMN assessment_notes VARCHAR(500) NULL;
+ALTER TABLE damage_reports ADD COLUMN assessed_by BIGINT UNSIGNED NULL;
+ALTER TABLE damage_reports ADD COLUMN assessed_at TIMESTAMP NULL DEFAULT NULL;
+ALTER TABLE used_item_listings ADD COLUMN contact_consent_at TIMESTAMP NULL DEFAULT NULL;
+ALTER TABLE used_item_listings ADD COLUMN listing_type ENUM('sale', 'rent') NOT NULL DEFAULT 'sale';
 ALTER TABLE used_item_listings MODIFY COLUMN asking_price DECIMAL(10,2) UNSIGNED NULL;
-ALTER TABLE used_item_listings ADD COLUMN IF NOT EXISTS daily_rate DECIMAL(10,2) UNSIGNED NULL;
-ALTER TABLE used_item_listings ADD COLUMN IF NOT EXISTS deposit DECIMAL(10,2) UNSIGNED NULL;
-ALTER TABLE used_item_listings ADD COLUMN IF NOT EXISTS stock_total INT UNSIGNED NULL;
-ALTER TABLE used_item_listings ADD COLUMN IF NOT EXISTS category ENUM('microcontroller', 'prototyping', 'iot', 'cables', 'stationery') NULL;
+ALTER TABLE used_item_listings ADD COLUMN daily_rate DECIMAL(10,2) UNSIGNED NULL;
+ALTER TABLE used_item_listings ADD COLUMN deposit DECIMAL(10,2) UNSIGNED NULL;
+ALTER TABLE used_item_listings ADD COLUMN stock_total INT UNSIGNED NULL;
+ALTER TABLE used_item_listings ADD COLUMN category ENUM('microcontroller', 'prototyping', 'iot', 'cables', 'stationery') NULL;
 ALTER TABLE users MODIFY COLUMN role ENUM('student', 'admin') NOT NULL DEFAULT 'student';
 UPDATE users SET role = 'admin' WHERE LOWER(email) = 'rohrerz090844339@gmail.com';
 INSERT IGNORE INTO admin_users (username, full_name, email, password_hash)
