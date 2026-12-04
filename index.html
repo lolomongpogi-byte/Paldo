@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="style.css?v=20261203-theme-contrast-v2" />
+  <link rel="stylesheet" href="style.css?v=20261204-dispatch-dark-text-v4" />
   <link rel="icon" type="image/svg+xml" href="favicon.svg?v=20261104-blue-peso" />
 </head>
 <body>
@@ -845,7 +845,7 @@
       </div>
       <form id="loginForm" class="modal-form">
         <div class="form-group"><label for="loginEmail">Student Email / Student ID</label><input type="text" id="loginEmail" placeholder="Your CTU email or student ID" required /></div>
-        <div class="form-group"><label for="loginPass">Password</label><input type="password" id="loginPass" placeholder="Enter your password" required /></div>
+        <div class="form-group"><label for="loginPass">Password</label><div class="password-input-wrap"><input type="password" id="loginPass" placeholder="Enter your password" required /><button type="button" class="password-visibility-toggle" data-toggle-password="loginPass" aria-controls="loginPass" aria-label="Show password" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path class="eye-outline" d="M2.5 12s3.4-6 9.5-6 9.5 6 9.5 6-3.4 6-9.5 6-9.5-6-9.5-6Z" /><circle class="eye-pupil" cx="12" cy="12" r="2.5" /><path class="eye-slash" d="m4 4 16 16" /></svg></button></div></div>
         <button type="submit" class="btn btn-primary btn-block">Log In ➔</button>
         <p class="form-switch"><button type="button" class="btn-link" id="btnOpenForgotPassword">Forgot your password?</button></p>
         <p class="form-switch">Don&rsquo;t have an account? <button type="button" class="btn-link" id="btnSwitchToRegister">Sign Up</button></p>
@@ -903,8 +903,8 @@
         <button type="button" class="modal-x" id="btnCloseAdminPass" aria-label="Close dialog" title="Close dialog (Esc)">&times;</button>
       </div>
       <form id="adminPassForm" class="modal-form">
-        <div class="form-group"><label for="adminEmailInput">Administrator Username or Email</label><input type="text" id="adminEmailInput" value="admin" placeholder="admin or bsit.admin@ctu-daanbantayan.local" required /></div>
-        <div class="form-group"><label for="adminPassInput">Password</label><input type="password" id="adminPassInput" value="admin123" placeholder="Enter administrator password" required /></div>
+        <div class="form-group"><label for="adminEmailInput">Administrator Username or Email</label><input type="text" id="adminEmailInput" placeholder="Enter administrator username or email" required /></div>
+        <div class="form-group"><label for="adminPassInput">Password</label><div class="password-input-wrap"><input type="password" id="adminPassInput" placeholder="Enter administrator password" required /><button type="button" class="password-visibility-toggle" data-toggle-password="adminPassInput" aria-controls="adminPassInput" aria-label="Show password" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path class="eye-outline" d="M2.5 12s3.4-6 9.5-6 9.5 6 9.5 6-3.4 6-9.5 6-9.5-6-9.5-6Z" /><circle class="eye-pupil" cx="12" cy="12" r="2.5" /><path class="eye-slash" d="m4 4 16 16" /></svg></button></div></div>
         <button type="submit" class="btn btn-primary btn-block">Enter Admin Suite ➔</button>
       </form>
     </div>
@@ -1169,6 +1169,6 @@
 
   <div class="toast-box" id="toastBox"></div>
 
-  <script src="app.js?v=20261204-refund-return-eligibility-v13"></script>
+  <script src="app.js?v=20261204-refund-hold-policy-v14"></script>
 </body>
 </html>

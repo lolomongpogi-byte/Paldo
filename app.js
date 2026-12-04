@@ -314,9 +314,12 @@
                 ? "Other reports need assessment"
                 : report.canMarkDone
                   ? "Ready to mark Done"
-                  : "Settlement pending — refund ₱" + refundRemaining.toFixed(2) +
-                    ", fine ₱" + fineRemaining.toFixed(2)
-              : "Done — assessment and settlement recorded",
+                  : "Fine settlement pending — ₱" + fineRemaining.toFixed(2) +
+                    (refundRemaining > 0.009
+                      ? " · refund ₱" + refundRemaining.toFixed(2) + " pending (does not block Done)"
+                      : "")
+              : "Done — assessment/fines settled" +
+                (refundRemaining > 0.009 ? " · refund ₱" + refundRemaining.toFixed(2) + " pending" : ""),
           isResolved: report.status === "resolved",
           hasAssessment: report.assessedCost !== null,
           allDamageAssessed: report.allDamageAssessed,
@@ -1706,6 +1709,10 @@
         var damageActions = "";
         if (d.isResolved) {
           damageActions = "<span class='tag tag-success'>Done</span>";
+          if (d.allDamageAssessed && d.refundRemaining > 0.009) {
+            damageActions += " <button type='button' class='btn btn-outline btn-xs' data-record-damage-refund='" +
+              escapeHtml(d.id) + "'>Record refund ₱" + d.refundRemaining.toFixed(2) + "</button>";
+          }
         } else {
           damageActions = "<button type='button' class='btn btn-outline btn-xs' data-assess-damage='" +
             escapeHtml(d.id) + "'>" + (d.hasAssessment ? "Update assessment" : "Assess cost") + "</button>";
@@ -1724,8 +1731,7 @@
             } else {
               var markDoneReason = !d.allDamageAssessed
                 ? "Assess every damage/loss report first."
-                : "Record refund ₱" + d.refundRemaining.toFixed(2) +
-                  " and fine ₱" + d.fineRemaining.toFixed(2) + " before marking Done.";
+                : "Record fine ₱" + d.fineRemaining.toFixed(2) + " before marking Done.";
               damageActions += " <button type='button' class='btn btn-outline btn-xs' disabled title='" +
                 escapeHtml(markDoneReason) + "'>Mark Done</button>";
             }

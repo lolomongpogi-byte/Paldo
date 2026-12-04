@@ -321,7 +321,6 @@ function rental_financial_status(PDO $db, int $rentalId, float $rentalDeposit): 
     $requiredFine = $overdueAssessed + $damageShortfall;
     $refundRemaining = max(0, $expectedRefund - $refunds);
     $fineRemaining = max(0, $requiredFine - $finePaid);
-    $refundSettled = $refundRemaining <= 0.009;
     $fineSettled = $fineRemaining <= 0.009;
     $hasDamage = count($reports) > 0;
 
@@ -332,8 +331,7 @@ function rental_financial_status(PDO $db, int $rentalId, float $rentalDeposit): 
         'depositPaid' => $depositPaid,
         'expectedRefund' => $expectedRefund,
         'refundRemaining' => $refundRemaining,
-        'refundSettled' => $refundSettled,
-        'damageFinanciallySettled' => !$hasDamage || ($allDamageAssessed && $refundSettled && $fineSettled),
+        'damageResolutionReady' => !$hasDamage || ($allDamageAssessed && $fineSettled),
         'overdueAssessed' => $overdueAssessed,
         'damageShortfall' => $damageShortfall,
         'requiredFine' => $requiredFine,
@@ -342,7 +340,7 @@ function rental_financial_status(PDO $db, int $rentalId, float $rentalDeposit): 
         'fineSettled' => $fineSettled,
         'allDamageAssessed' => $allDamageAssessed,
         'damageSettled' => !$hasDamage ||
-            ($allDamageAssessed && $allDamageResolved && $refundSettled && $fineSettled),
+            ($allDamageAssessed && $allDamageResolved && $fineSettled),
     ];
 }
 
@@ -361,7 +359,7 @@ function sync_damage_report_settlement(PDO $db, int $rentalId): void
     if (!$financialStatus['hasDamage']) {
         return;
     }
-    if (!$financialStatus['damageFinanciallySettled']) {
+    if (!$financialStatus['damageResolutionReady']) {
         $db->prepare(
             "UPDATE damage_reports SET status = CASE
                WHEN assessed_cost IS NULL THEN 'reported' ELSE 'under_review' END
@@ -411,7 +409,7 @@ function rental_eligibility(PDO $db, int $userId): array
         $reasons[] = 'Pay all assessed overdue charges and damage/loss shortfalls.';
     }
     if ($hasUnsettledDamage) {
-        $reasons[] = 'Wait for staff to assess, settle, and mark all damage/loss reports Done.';
+        $reasons[] = 'Wait for staff to assess damage/loss reports, settle any fines, and mark all cases Done.';
     }
 
     return ['eligible' => count($reasons) === 0, 'reasons' => $reasons];
@@ -1184,16 +1182,10 @@ try {
             (int)$report['rental_id'],
             (float)$report['deposit']
         );
-        if (!$financialStatus['allDamageAssessed'] ||
-            !$financialStatus['refundSettled'] ||
-            !$financialStatus['fineSettled']) {
+        if (!$financialStatus['allDamageAssessed'] || !$financialStatus['fineSettled']) {
             $pending = [];
             if (!$financialStatus['allDamageAssessed']) {
                 $pending[] = 'finish assessing every damage/loss report';
-            }
-            if (!$financialStatus['refundSettled']) {
-                $pending[] = 'record the remaining deposit refund of ₱' .
-                    number_format($financialStatus['refundRemaining'], 2);
             }
             if (!$financialStatus['fineSettled']) {
                 $pending[] = 'record the remaining fine payment of ₱' .
@@ -1229,7 +1221,7 @@ try {
             'rental_id' => $report['rental_id'],
             'subject' => 'Damage/loss case marked Done',
             'message' => 'Staff marked the damage/loss case for rental LN-' . $report['rental_id'] .
-                ' Done after completing the assessment and recording the required deposit refund and payment settlement. You may now submit another rental request if no other account hold applies.',
+                ' Done after completing the assessment and settling any required fine. Any remaining deposit refund will be recorded separately when actually issued and does not keep your account on hold. You may now submit another rental request if no other account hold applies.',
             'created_by' => $admin['id'],
         ]);
         $eligibility = rental_eligibility($db, (int)$report['user_id']);
@@ -1272,7 +1264,7 @@ try {
                 }
                 $financialStatus = $settlementByRental[$rentalId];
                 $report['allDamageAssessed'] = $financialStatus['allDamageAssessed'];
-                $report['canMarkDone'] = $financialStatus['damageFinanciallySettled'] &&
+                $report['canMarkDone'] = $financialStatus['damageResolutionReady'] &&
                     $report['status'] !== 'resolved';
                 $report['refundRemaining'] = $financialStatus['refundRemaining'];
                 $report['fineRemaining'] = $financialStatus['fineRemaining'];
@@ -3363,13 +3355,6 @@ try {
         if (!can_admin_manage_item($db, $admin, $rental['owner_user_id'])) {
             $db->rollBack();
             respond(403, ['error' => 'You can only manage pickups for your own items.']);
-        }
-        $eligibility = rental_eligibility($db, (int)$rental['user_id']);
-        if (!$eligibility['eligible']) {
-            $db->rollBack();
-            respond(409, [
-                'error' => 'This student has a rental hold: ' . implode(' ', $eligibility['reasons']),
-            ]);
         }
         if ($rental['start_date'] > date('Y-m-d')) {
             $db->rollBack();

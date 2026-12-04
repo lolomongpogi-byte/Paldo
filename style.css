@@ -1645,6 +1645,11 @@ body[data-theme="dark"] textarea {
   border-color: var(--border-strong);
   color: var(--text);
 }
+body[data-theme="dark"] .notification-entry,
+body[data-theme="dark"] .notification-entry strong,
+body[data-theme="dark"] .notification-entry p { color: #172b45; }
+body[data-theme="dark"] .notification-entry time { color: #536b87; }
+body[data-theme="dark"] .dispatch-desc { color: #334155; }
 body[data-theme="dark"] .nav-link.active { color: var(--text); background: var(--surface-alt); }
 body[data-theme="dark"] .user-profile-menu button,
 body[data-theme="dark"] .admin-sidebar .as-item { color: var(--text); }
