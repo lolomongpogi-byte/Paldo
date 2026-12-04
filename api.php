@@ -553,6 +553,17 @@ try {
             respond(422, ['error' => 'Enter a valid email and a password of at least 8 characters.']);
         }
 
+        // Reject look-alike duplicates ("13-86338", "13 86338", different case) before saving anything.
+        $normalizedId = strtolower(preg_replace('/[\s\-]+/', '', $studentId));
+        $duplicate = $db->prepare(
+            "SELECT COUNT(*) FROM users
+             WHERE LOWER(REPLACE(REPLACE(student_id, '-', ''), ' ', '')) = :normalized"
+        );
+        $duplicate->execute(['normalized' => $normalizedId]);
+        if ((int)$duplicate->fetchColumn() > 0) {
+            respond(409, ['error' => 'That student ID is already registered. Each student ID can only have one account.']);
+        }
+
         $photoData = (string)($data['idPhoto'] ?? '');
         if (!preg_match('/^data:image\/(jpeg|png|webp);base64,([A-Za-z0-9+\/=]+)$/', $photoData, $photoMatch)) {
             respond(422, ['error' => 'Upload a clear JPEG, PNG, or WebP photo of your CTU school ID or Certificate of Registration.']);
