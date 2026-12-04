@@ -1,6 +1,6 @@
 FROM php:8.2-cli
 
-RUN docker-php-ext-install pdo_mysql mysql
+RUN docker-php-ext-install pdo_mysql mysqli
 
 WORKDIR /app
 COPY . .
