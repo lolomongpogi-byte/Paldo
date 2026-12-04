@@ -901,7 +901,9 @@
       if (ln.pickedUpAt) {
         pickupInfo += '<br><small style="color:var(--success);font-size:0.75rem;">Dispatched: ' + escapeHtml(String(ln.pickedUpAt).slice(11, 16)) + '</small>';
       }
+      if (ln.pickupStation) pickupInfo += '<br><small style="color:var(--text-muted);font-size:0.78rem;">📍 ' + escapeHtml(ln.pickupStation) + '</small>';
       var returnInfo = '<br><small style="color:var(--text-muted);font-size:0.78rem;">⌛ By ' + escapeHtml(ln.returnTime || "05:00 PM") + '</small>';
+      returnInfo += '<br><small style="color:var(--text-muted);font-size:0.78rem;">📍 ' + (ln.returnStation ? escapeHtml(ln.returnStation) : 'Return station set by admin') + '</small>';
       html += "<tr>" +
         "<td>" + escapeHtml(ln.itemName) + "</td>" +
         "<td><strong>LN-" + ln.id + "</strong></td>" +
@@ -910,8 +912,10 @@
         "<td>₱" + ln.dailyRate + "/day</td>" +
         "<td>₱" + ln.deposit + "</td>" +
         "<td>" + statusTag + "</td>" +
-        "<td>" + (ln.status === "active"
-          ? "<button type='button' class='btn btn-outline btn-xs' data-report-rental='" + escapeHtml(ln.id) + "'>Report issue</button>"
+        "<td>" + (ln.status === "approved"
+          ? "<button type='button' class='btn btn-primary btn-xs' data-rental-chat='" + escapeHtml(ln.id) + "'>Chat with admin</button>"
+          : ln.status === "active"
+          ? "<button type='button' class='btn btn-primary btn-xs' data-rental-chat='" + escapeHtml(ln.id) + "'>Chat with admin</button> <button type='button' class='btn btn-outline btn-xs' data-report-rental='" + escapeHtml(ln.id) + "'>Report issue</button>"
           : (ln.status === "rejected" || ln.status === "returned")
             ? "<button type='button' class='btn btn-primary btn-xs' data-confirm-rental='" + escapeHtml(ln.id) + "'>" +
               (ln.status === "returned" ? "Confirm return" : "Dismiss") + "</button>"
@@ -1159,6 +1163,55 @@
     }
   }
 
+  var rentalChatState = { id: null, timer: null };
+
+  function loadRentalChat() {
+    if (!rentalChatState.id) return Promise.resolve();
+    var requestedId = rentalChatState.id;
+    return apiRequest("rental-chat&id=" + encodeURIComponent(requestedId)).then(function (data) {
+      if (rentalChatState.id !== requestedId) return;
+      var viewer = state.adminMode ? "admin" : "student";
+      $("rentalChatTitle").textContent = "Chat · LN-" + requestedId + " · " + (data.itemName || "");
+      if (!data.open) {
+        $("rentalChatMessages").innerHTML = '<p class="empty-state">This chat is closed because the rental is no longer approved or active.</p>';
+        $("rentalChatForm").classList.add("hidden");
+        return;
+      }
+      $("rentalChatForm").classList.remove("hidden");
+      var box = $("rentalChatMessages");
+      if (!data.messages.length) {
+        box.innerHTML = '<p class="empty-state">No messages yet. Say hello.</p>';
+        return;
+      }
+      var wasAtBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 40 || box.scrollTop === 0;
+      box.innerHTML = data.messages.map(function (m) {
+        return '<div class="chat-bubble ' + (m.senderRole === viewer ? "me" : "other") + '">' +
+          '<div>' + escapeHtml(m.message) + '</div>' +
+          '<span class="chat-meta">' + escapeHtml(m.senderName) + ' · ' + escapeHtml(m.createdAt || "") + '</span></div>';
+      }).join("");
+      if (wasAtBottom) box.scrollTop = box.scrollHeight;
+    });
+  }
+
+  function openRentalChat(rentalId) {
+    rentalChatState.id = String(rentalId);
+    $("rentalChatMessages").innerHTML = "";
+    $("rentalChatInput").value = "";
+    showModal("rentalChatModal");
+    loadRentalChat().catch(showRequestError);
+    if (rentalChatState.timer) clearInterval(rentalChatState.timer);
+    rentalChatState.timer = setInterval(function () {
+      loadRentalChat().catch(function () {});
+    }, 4000);
+  }
+
+  function closeRentalChat() {
+    rentalChatState.id = null;
+    if (rentalChatState.timer) clearInterval(rentalChatState.timer);
+    rentalChatState.timer = null;
+    hideModal("rentalChatModal");
+  }
+
   function openMarkReturnModal(rentalId) {
     var rental = null;
     for (var i = 0; i < state.myLoans.length; i++) {
@@ -1168,6 +1221,7 @@
     $("mrRentalId").value = rental.id;
     $("mrItemStudent").value = "LN-" + rental.id + ": " + (rental.itemName || "Item") + " (" + (rental.student || state.user.name || "Student") + ")";
     $("mrCondition").value = "Good";
+    $("mrReturnStation").value = "";
     $("mrNotes").value = "";
     showModal("returnModal");
   }
@@ -1353,7 +1407,7 @@
       '<div class="cost-row"><span>Refundable Security Deposit (' + state.settings.depositPercent + '%)</span><span>₱' + deposit.toFixed(2) + '</span></div>' +
       '<div class="cost-row total"><span>Estimated Total</span><span>₱' + total.toFixed(2) + '</span></div>' +
       '<p class="pickup-note">⚠ Good, Fair, or Excellent returns qualify for a full deposit refund. For damaged/lost items, staff reviews documented repair or replacement cost; no charge is automatic. Maximum rental duration: ' +
-      Number(state.settings.maxDuration) + ' day(s). Pick up and return at CTU Student Academic Hub.</p>';
+      Number(state.settings.maxDuration) + ' day(s). Pick up at your chosen station; the admin sets the return station.</p>';
   }
 
   function updateRentAvailability() {
@@ -1595,6 +1649,10 @@
           actionButtons = "<button type='button' class='btn btn-outline btn-xs' data-return-rental='" +
             escapeHtml(rq.id) + "'>Mark returned</button>";
         }
+        if (rq.status === "approved" || rq.status === "active") {
+          actionButtons += " <button type='button' class='btn btn-primary btn-xs' data-rental-chat='" +
+            escapeHtml(rq.id) + "'>Chat</button>";
+        }
         if (rq.status !== "returned" && rq.status !== "rejected") {
           actionButtons += " <button type='button' class='btn btn-outline btn-xs' data-adjust-time='" +
             escapeHtml(rq.id) + "' title='Adjust pickup/return time'>⏱ Time</button>";
@@ -1603,7 +1661,9 @@
         if (rq.pickedUpAt) {
           admPickup += '<br><small style="color:var(--success);font-size:0.75rem;">Dispatched: ' + escapeHtml(String(rq.pickedUpAt).slice(11, 16)) + '</small>';
         }
+        if (rq.pickupStation) admPickup += '<br><small style="color:var(--text-muted);font-size:0.75rem;">📍 ' + escapeHtml(rq.pickupStation) + '</small>';
         var admReturn = '<br><small style="color:var(--text-muted);font-size:0.75rem;">⌛ By ' + escapeHtml(rq.returnTime || "05:00 PM") + '</small>';
+        if (rq.returnStation) admReturn += '<br><small style="color:var(--text-muted);font-size:0.75rem;">📍 Returned at ' + escapeHtml(rq.returnStation) + '</small>';
         rHtml += "<tr>" +
           "<td>LN-" + rq.id + "</td>" +
           "<td>" + escapeHtml(rq.student || state.user.name) + "<br><small>" +
@@ -2478,6 +2538,15 @@
         return;
       }
 
+      if (t.matches("[data-rental-chat]")) {
+        openRentalChat(t.getAttribute("data-rental-chat"));
+        return;
+      }
+      if (t.id === "btnCloseRentalChat") {
+        closeRentalChat();
+        return;
+      }
+
       if (t.matches("[data-return-rental]")) {
         var returnId = t.getAttribute("data-return-rental");
         openMarkReturnModal(returnId);
@@ -3171,6 +3240,7 @@
             itemId: item.id,
             startDate: $("rentStartDate").value,
             pickupTime: pickupTimeVal,
+            pickupStation: $("rentPickupStation").value,
             returnTime: "05:00 PM",
             days: days,
             paymentMethod: $("rentPay").value
@@ -3368,6 +3438,21 @@
       });
     }
 
+    if ($("rentalChatForm")) {
+      $("rentalChatForm").addEventListener("submit", function (e) {
+        e.preventDefault();
+        var text = $("rentalChatInput").value.trim();
+        if (!text || !rentalChatState.id) return;
+        apiRequest("rental-chat&id=" + encodeURIComponent(rentalChatState.id), {
+          method: "POST",
+          body: { message: text }
+        }).then(function () {
+          $("rentalChatInput").value = "";
+          return loadRentalChat();
+        }).catch(showRequestError);
+      });
+    }
+
     if ($("markReturnForm")) {
       $("markReturnForm").addEventListener("submit", function (e) {
         e.preventDefault();
@@ -3378,6 +3463,7 @@
           method: "PATCH",
           body: {
             id: id,
+            returnStation: $("mrReturnStation").value,
             condition: condition,
             notes: notes
           }

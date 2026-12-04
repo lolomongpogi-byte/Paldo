@@ -37,6 +37,19 @@ add_column($db, 'users', 'verification_note', 'VARCHAR(500) NULL');
 add_column($db, 'users', 'verified_by', 'BIGINT UNSIGNED NULL DEFAULT NULL');
 add_column($db, 'users', 'verified_at', 'TIMESTAMP NULL DEFAULT NULL');
 
+add_column($db, 'rentals', 'pickup_station', 'VARCHAR(100) NULL DEFAULT NULL');
+add_column($db, 'rentals', 'return_station', 'VARCHAR(100) NULL DEFAULT NULL');
+$db->exec("CREATE TABLE IF NOT EXISTS rental_messages (
+  id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  rental_id BIGINT UNSIGNED NOT NULL,
+  sender_role ENUM('student', 'admin') NOT NULL,
+  sender_name VARCHAR(140) NOT NULL,
+  message TEXT NOT NULL,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  CONSTRAINT rental_messages_rental_fk FOREIGN KEY (rental_id) REFERENCES rentals(id) ON DELETE CASCADE,
+  INDEX rental_messages_rental_idx (rental_id, id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+
 add_column($db, 'rentals', 'pickup_time', "VARCHAR(30) NOT NULL DEFAULT '09:00 AM'");
 add_column($db, 'rentals', 'return_time', "VARCHAR(30) NOT NULL DEFAULT '05:00 PM'");
 add_column($db, 'rentals', 'picked_up_at', 'TIMESTAMP NULL DEFAULT NULL');
