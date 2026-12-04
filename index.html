@@ -941,7 +941,8 @@
         <div class="form-group"><label for="rentPay">Preferred Payment Method *</label><select id="rentPay" required><option value="Cash">Cash</option><option value="GCash">GCash</option><option value="Maya">Maya Pay</option></select></div>
         <p class="pickup-note" id="rentAvailability" role="status">Choose a rental start date and duration to check availability.</p>
         <p class="pickup-note"><strong>Important:</strong> If this rental request is not approved or rejected within 24 hours, it will be considered rejected.</p>
-        <p class="pickup-note">Pick up and return rentals at the CTU Student Academic Hub, Cebu Technological University.</p>
+        <div class="form-group"><label for="rentPickupStation">Pickup Station *</label><select id="rentPickupStation" required><option value="" disabled selected>Choose a pickup station</option><option value="Student Lounge">Student Lounge</option><option value="University Library">University Library</option><option value="Kalambuan Gymnatorium">Kalambuan Gymnatorium</option><option value="CODETECH Office">CODETECH Office</option><option value="CTU Entrance Gate">CTU Entrance Gate</option></select></div>
+        <p class="pickup-note">You pick up the item at the station you choose. The administrator will set the return station when you hand the item back.</p>
         <div class="cost-breakdown" id="rentCost"></div>
         <div id="rentModalSubmitNotice" class="modal-submit-notice hidden" role="alert"></div>
         <div class="modal-btns">
@@ -1090,6 +1091,21 @@
     </div>
   </div>
 
+  <div class="modal-overlay hidden" id="rentalChatModal" role="dialog" aria-modal="true" aria-labelledby="rentalChatTitle">
+    <div class="modal-card modal-sm">
+      <div class="modal-head">
+        <h3 id="rentalChatTitle">Rental Chat</h3>
+        <button type="button" class="modal-x" id="btnCloseRentalChat" aria-label="Close chat">&times;</button>
+      </div>
+      <div class="chatbox-messages" id="rentalChatMessages"></div>
+      <form id="rentalChatForm" class="chatbox-form">
+        <input id="rentalChatInput" maxlength="2000" placeholder="Type a message..." required />
+        <button type="submit" class="btn btn-primary btn-sm">Send</button>
+      </form>
+      <p class="pickup-note">This chat is cleared when the item is returned.</p>
+    </div>
+  </div>
+
   <div class="modal-overlay hidden" id="returnModal" role="dialog" aria-modal="true" aria-labelledby="returnModalTitle">
     <div class="modal-card modal-sm">
       <div class="modal-head">
@@ -1101,6 +1117,10 @@
         <div class="form-group">
           <label for="mrItemStudent">Rental / Student</label>
           <input type="text" id="mrItemStudent" readonly style="background:var(--surface-alt);cursor:not-allowed;" />
+        </div>
+        <div class="form-group">
+          <label for="mrReturnStation">Return Station *</label>
+          <select id="mrReturnStation" required><option value="" disabled selected>Choose a return station</option><option value="Student Lounge">Student Lounge</option><option value="University Library">University Library</option><option value="Kalambuan Gymnatorium">Kalambuan Gymnatorium</option><option value="CODETECH Office">CODETECH Office</option><option value="CTU Entrance Gate">CTU Entrance Gate</option></select>
         </div>
         <div class="form-group">
           <label for="mrCondition">Condition on Return *</label>

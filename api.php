@@ -437,6 +437,23 @@ function rental_eligibility(PDO $db, int $userId): array
     return ['eligible' => count($reasons) === 0, 'reasons' => $reasons];
 }
 
+const PICKUP_STATIONS = [
+    'Student Lounge',
+    'University Library',
+    'Kalambuan Gymnatorium',
+    'CODETECH Office',
+    'CTU Entrance Gate',
+];
+
+function required_station(array $data, string $key, string $label): string
+{
+    $value = trim((string)($data[$key] ?? ''));
+    if (!in_array($value, PICKUP_STATIONS, true)) {
+        respond(422, ['error' => 'Choose a ' . $label . ' station: ' . implode(', ', PICKUP_STATIONS) . '.']);
+    }
+    return $value;
+}
+
 function required_string(array $data, string $key, int $maxLength): string
 {
     $value = trim((string)($data[$key] ?? ''));
@@ -1070,6 +1087,7 @@ try {
             $sql = 'SELECT r.id, u.full_name AS student, u.student_id AS studentId,
                         i.name AS itemName, r.start_date AS startDate, r.due_date AS dueDate,
                         r.pickup_time AS pickupTime, r.return_time AS returnTime, r.picked_up_at AS pickedUpAt,
+                        r.pickup_station AS pickupStation, r.return_station AS returnStation,
                         r.daily_rate AS dailyRate, r.deposit, r.payment_method AS paymentMethod, r.status,
                         CAST(i.stock_total AS SIGNED) - CAST((SELECT COUNT(*)
                             FROM rentals booked
@@ -1097,6 +1115,7 @@ try {
         $statement = $db->prepare(
             'SELECT r.id, i.name AS itemName, r.start_date AS startDate, r.due_date AS dueDate,
                     r.pickup_time AS pickupTime, r.return_time AS returnTime, r.picked_up_at AS pickedUpAt,
+                        r.pickup_station AS pickupStation, r.return_station AS returnStation,
                     r.daily_rate AS dailyRate, r.deposit, r.payment_method AS paymentMethod, r.status,
                     r.student_confirmed_at AS studentConfirmedAt,
                     rr.returned_at AS returnDate, rr.condition_on_return AS returnCondition,
@@ -3322,20 +3341,22 @@ try {
             (float)$item['daily_rate'] * $days * ((float)$settings['deposit_percent'] / 100),
             2
         );
+        $pickupStation = required_station($data, 'pickupStation', 'pickup');
         $pickupTime = trim((string)($data['pickupTime'] ?? '09:00 AM'));
         if (empty($pickupTime)) $pickupTime = '09:00 AM';
         $returnTime = trim((string)($data['returnTime'] ?? '05:00 PM'));
         if (empty($returnTime)) $returnTime = '05:00 PM';
 
         $insert = $db->prepare(
-            "INSERT INTO rentals (user_id, inventory_id, start_date, due_date, pickup_time, return_time, daily_rate, deposit, payment_method, status)
-             VALUES (:user_id, :inventory_id, :start_date, :due_date, :pickup_time, :return_time, :daily_rate, :deposit, :payment_method, :status)"
+            "INSERT INTO rentals (user_id, inventory_id, start_date, due_date, pickup_time, pickup_station, return_time, daily_rate, deposit, payment_method, status)
+             VALUES (:user_id, :inventory_id, :start_date, :due_date, :pickup_time, :pickup_station, :return_time, :daily_rate, :deposit, :payment_method, :status)"
         );
         $insert->bindValue(':user_id', $targetUserId, PDO::PARAM_INT);
         $insert->bindValue(':inventory_id', $itemId, PDO::PARAM_INT);
         $insert->bindValue(':start_date', $startDate);
         $insert->bindValue(':due_date', $dueDate);
         $insert->bindValue(':pickup_time', $pickupTime);
+        $insert->bindValue(':pickup_station', $pickupStation);
         $insert->bindValue(':return_time', $returnTime);
         $insert->bindValue(':daily_rate', $item['daily_rate']);
         $insert->bindValue(':deposit', $depositAmount);
@@ -3652,6 +3673,70 @@ try {
         respond(200, ['ok' => true]);
     }
 
+    if ($action === 'rental-chat') {
+        $admin = current_admin();
+        $user = $admin === null ? require_user() : null;
+        $rentalId = filter_var($_GET['id'] ?? null, FILTER_VALIDATE_INT);
+        if (!$rentalId) {
+            respond(422, ['error' => 'A valid rental is required.']);
+        }
+        $rentalQuery = $db->prepare(
+            'SELECT r.id, r.user_id, r.status, i.owner_user_id, i.name AS item_name
+             FROM rentals r JOIN inventory i ON i.id = r.inventory_id WHERE r.id = :id'
+        );
+        $rentalQuery->execute(['id' => $rentalId]);
+        $rental = $rentalQuery->fetch();
+        if (!$rental) {
+            respond(404, ['error' => 'Rental not found.']);
+        }
+        if ($admin !== null) {
+            if (!can_admin_manage_item($db, $admin, $rental['owner_user_id'])) {
+                respond(403, ['error' => 'You can only chat about your own items.']);
+            }
+            $senderRole = 'admin';
+            $senderName = $admin['name'];
+        } else {
+            if ((int)$rental['user_id'] !== (int)$user['id']) {
+                respond(403, ['error' => 'This is not your rental.']);
+            }
+            $senderRole = 'student';
+            $senderName = $user['name'];
+        }
+        $chatOpen = in_array($rental['status'], ['approved', 'active'], true);
+
+        if ($_SERVER['REQUEST_METHOD'] === 'GET') {
+            $messages = [];
+            if ($chatOpen) {
+                $statement = $db->prepare(
+                    'SELECT id, sender_role AS senderRole, sender_name AS senderName, message,
+                            created_at AS createdAt
+                     FROM rental_messages WHERE rental_id = :id ORDER BY id'
+                );
+                $statement->execute(['id' => $rentalId]);
+                $messages = $statement->fetchAll();
+            }
+            respond(200, ['open' => $chatOpen, 'itemName' => $rental['item_name'], 'messages' => $messages]);
+        }
+
+        require_method('POST');
+        if (!$chatOpen) {
+            respond(409, ['error' => 'Chat is only available while the rental is approved or active.']);
+        }
+        $data = request_data();
+        $message = required_string($data, 'message', 2000);
+        $insert = $db->prepare(
+            'INSERT INTO rental_messages (rental_id, sender_role, sender_name, message)
+             VALUES (:rental_id, :role, :name, :message)'
+        );
+        $insert->execute([
+            'rental_id' => $rentalId,
+            'role' => $senderRole,
+            'name' => $senderName,
+            'message' => $message,
+        ]);
+        respond(201, ['ok' => true]);
+    }
+
     if ($action === 'rental-return') {
         require_method('PATCH');
         $admin = require_admin();
@@ -3660,6 +3745,7 @@ try {
         $rentalId = filter_var($data['id'] ?? null, FILTER_VALIDATE_INT);
         $condition = (string)($data['condition'] ?? 'Good');
         $notes = trim((string)($data['notes'] ?? ''));
+        $returnStation = required_station($data, 'returnStation', 'return');
         if (!$rentalId || !in_array($condition, ['Excellent', 'Good', 'Fair', 'Damaged'], true) ||
             strlen($notes) > 2000) {
             respond(422, ['error' => 'Choose a valid rental, return condition, and note of no more than 2,000 characters.']);
@@ -3698,10 +3784,12 @@ try {
             'notes' => $notes === '' ? null : $notes,
         ]);
         $statement = $db->prepare(
-            "UPDATE rentals SET status = 'returned', returned_at = NOW()
+            "UPDATE rentals SET status = 'returned', returned_at = NOW(), return_station = :return_station
              WHERE id = :id AND status = 'active'"
         );
-        $statement->execute(['id' => $rentalId]);
+        $statement->execute(['id' => $rentalId, 'return_station' => $returnStation]);
+        // The rental chat only lives while the item is out: reset it on return.
+        $db->prepare('DELETE FROM rental_messages WHERE rental_id = :id')->execute(['id' => $rentalId]);
         $resolveOverdue = $db->prepare(
             "UPDATE overdue_records SET status = 'resolved', resolved_at = NOW()
              WHERE rental_id = :rental_id AND status = 'open'"
