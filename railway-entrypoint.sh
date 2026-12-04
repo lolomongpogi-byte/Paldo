@@ -17,4 +17,8 @@ mkdir -p "$upload_dir"
 chown -R www-data:www-data "$upload_dir"
 chmod 700 "$upload_dir"
 
+# Ensure exactly one MPM (prefork, required by mod_php) is enabled.
+for m in mpm_event mpm_worker; do a2dismod -f "$m" >/dev/null 2>&1 || true; done
+a2enmod mpm_prefork >/dev/null 2>&1 || true
+
 exec apache2-foreground
