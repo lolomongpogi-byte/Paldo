@@ -546,7 +546,28 @@ try {
         $studentId = required_string($data, 'studentId', 40);
         $email = filter_var(trim((string)($data['email'] ?? '')), FILTER_VALIDATE_EMAIL);
         $phone = required_string($data, 'phone', 30);
-        $school = 'Cebu Technological University - Daanbantayan Campus';
+        $allowedCampuses = [
+            'CTU Argao',
+            'CTU Asturias',
+            'CTU Balamban',
+            'CTU Barili',
+            'CTU Borbon',
+            'CTU Carmen',
+            'CTU Cebu Mountain Satellite Campus (CCMSC)',
+            'CTU Consolacion',
+            'CTU Daanbantayan',
+            'CTU Danao',
+            'CTU Liloan',
+            'CTU Moalboal',
+            'CTU Pinamungajan',
+            'CTU San Francisco',
+            'CTU Toledo',
+            'CTU Tuburan',
+        ];
+        $school = trim((string)($data['school'] ?? ''));
+        if (!in_array($school, $allowedCampuses, true)) {
+            respond(422, ['error' => 'Select your CTU campus.']);
+        }
         $program = required_string($data, 'program', 190);
         $password = (string)($data['password'] ?? '');
         if ($email === false || strlen($password) < 8 || strlen($password) > 200) {
