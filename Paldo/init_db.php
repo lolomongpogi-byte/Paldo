@@ -24,11 +24,45 @@ try {
         "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = " . $pdo->quote($name) . " AND table_name = 'users'"
     )->fetchColumn();
     if ((int)$exists === 0) {
-        $pdo->exec(file_get_contents(__DIR__ . '/database.sql'));
+        foreach (split_sql(file_get_contents(__DIR__ . '/database.sql')) as $sql) {
+            // database.sql targets MariaDB; MySQL 8 has no "ADD COLUMN/INDEX IF NOT EXISTS".
+            $mysqlCompat = preg_replace('/\b(ADD\s+(?:COLUMN|INDEX))\s+IF\s+NOT\s+EXISTS\b/i', '$1', $sql, -1, $n);
+            try {
+                $pdo->exec($mysqlCompat);
+            } catch (PDOException $e) {
+                // 1060 duplicate column, 1061 duplicate key name: already applied.
+                if ($n > 0 && in_array((int)($e->errorInfo[1] ?? 0), [1060, 1061], true)) { continue; }
+                throw $e;
+            }
+        }
         fwrite(STDERR, "init_db: imported database.sql\n");
     } else {
         fwrite(STDERR, "init_db: schema already present\n");
     }
 } catch (PDOException $e) {
     fwrite(STDERR, "init_db: failed: {$e->getMessage()}\n");
+}
+
+// Splits SQL on semicolons that are outside quotes and comments.
+function split_sql(string $sql): array
+{
+    $out = []; $cur = ''; $q = null;
+    $len = strlen($sql);
+    for ($i = 0; $i < $len; $i++) {
+        $c = $sql[$i];
+        if ($q !== null) {
+            $cur .= $c;
+            if ($c === '\\' && $i + 1 < $len) { $cur .= $sql[++$i]; }
+            elseif ($c === $q) { $q = null; }
+            continue;
+        }
+        if ($c === "'" || $c === '"' || $c === '`') { $q = $c; $cur .= $c; continue; }
+        if ($c === '-' && substr($sql, $i, 2) === '--') {
+            $e = strpos($sql, "\n", $i); $i = $e === false ? $len : $e; continue;
+        }
+        if ($c === ';') { if (trim($cur) !== '') { $out[] = $cur; } $cur = ''; continue; }
+        $cur .= $c;
+    }
+    if (trim($cur) !== '') { $out[] = $cur; }
+    return $out;
 }
