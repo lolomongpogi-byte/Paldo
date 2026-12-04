@@ -127,7 +127,7 @@
 
   function loadInventory() {
     var requestedAsAdmin = Boolean(state.adminMode);
-    return apiRequest(requestedAsAdmin ? "inventory?scope=admin" : "inventory").then(function (data) {
+    return apiRequest(requestedAsAdmin ? "inventory&scope=admin" : "inventory").then(function (data) {
       if (Boolean(state.adminMode) !== requestedAsAdmin) return;
       state.inventory = data.items || [];
       var availableCount = 0;
@@ -3026,7 +3026,7 @@
             studentId: $("regSid").value.trim(),
             email: $("regEmail").value.trim(),
             phone: $("regPhone").value.trim(),
-            school: "Cebu Technological University - Daanbantayan Campus",
+            school: $("regSchool").value,
             program: $("regProgram").value.trim(),
             password: $("regPass").value
           }
