@@ -3364,13 +3364,6 @@ try {
             $db->rollBack();
             respond(403, ['error' => 'You can only manage pickups for your own items.']);
         }
-        $eligibility = rental_eligibility($db, (int)$rental['user_id']);
-        if (!$eligibility['eligible']) {
-            $db->rollBack();
-            respond(409, [
-                'error' => 'This student has a rental hold: ' . implode(' ', $eligibility['reasons']),
-            ]);
-        }
         if ($rental['start_date'] > date('Y-m-d')) {
             $db->rollBack();
             respond(409, ['error' => 'Pickup can only be recorded on or after the approved rental start date.']);
