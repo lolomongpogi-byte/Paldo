@@ -29,15 +29,20 @@ function database(): PDO
         return $connection;
     }
 
-    $host = getenv('CTU_DB_HOST') ?: '127.0.0.1';
-    $name = getenv('CTU_DB_NAME') ?: 'ctu_bsit_rentals';
-    $user = getenv('CTU_DB_USER') ?: 'root';
+    $server = getenv('CTU_DB_HOST') ?: '127.0.0.1';
+    $dbname = getenv('CTU_DB_NAME') ?: 'ctu_bsit_rentals';
+    $username = getenv('CTU_DB_USER') ?: 'root';
     $password = getenv('CTU_DB_PASSWORD');
+    $port = getenv('CTU_DB_PORT') ?: '3306';
+    if (!ctype_digit($port) || (int)$port < 1 || (int)$port > 65535) {
+        error_log('Database connection failed: invalid CTU_DB_PORT.');
+        respond(503, ['error' => 'Database configuration is invalid. Check CTU_DB_PORT.']);
+    }
 
     try {
         $connection = new PDO(
-            'mysql:host=' . $host . ';dbname=' . $name . ';charset=utf8mb4',
-            $user,
+            'mysql:host=' . $server . ';port=' . $port . ';dbname=' . $dbname . ';charset=utf8mb4',
+            $username,
             $password === false ? '' : $password,
             [
                 PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
@@ -47,7 +52,9 @@ function database(): PDO
         );
     } catch (PDOException $exception) {
         error_log('Database connection failed: ' . $exception->getMessage());
-        respond(503, ['error' => 'Database unavailable. Import database.sql in phpMyAdmin and check the local database credentials.']);
+        respond(503, [
+            'error' => 'Database unavailable. Start MySQL in XAMPP and check the local database settings.',
+        ]);
     }
 
     return $connection;
