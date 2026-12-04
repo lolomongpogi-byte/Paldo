@@ -553,9 +553,35 @@ try {
             respond(422, ['error' => 'Enter a valid email and a password of at least 8 characters.']);
         }
 
+        $photoData = (string)($data['idPhoto'] ?? '');
+        if (!preg_match('/^data:image\/(jpeg|png|webp);base64,([A-Za-z0-9+\/=]+)$/', $photoData, $photoMatch)) {
+            respond(422, ['error' => 'Upload a clear JPEG, PNG, or WebP photo of your CTU school ID or Certificate of Registration.']);
+        }
+        $imageBytes = base64_decode($photoMatch[2], true);
+        if ($imageBytes === false || strlen($imageBytes) === 0 || strlen($imageBytes) > 4 * 1024 * 1024) {
+            respond(422, ['error' => 'The ID image must be no larger than 4 MB.']);
+        }
+        $mimeType = (new finfo(FILEINFO_MIME_TYPE))->buffer($imageBytes);
+        $extensions = ['image/jpeg' => 'jpg', 'image/png' => 'png', 'image/webp' => 'webp'];
+        if (!isset($extensions[$mimeType])) {
+            respond(422, ['error' => 'The uploaded file is not a supported image.']);
+        }
+        $uploadDirectory = __DIR__ . DIRECTORY_SEPARATOR . 'private_uploads';
+        if (!is_dir($uploadDirectory) &&
+            !mkdir($uploadDirectory, 0700, true) && !is_dir($uploadDirectory)) {
+            throw new RuntimeException('Could not create private student ID storage.');
+        }
+        $photoFile = bin2hex(random_bytes(32)) . '.' . $extensions[$mimeType];
+        $photoPath = $uploadDirectory . DIRECTORY_SEPARATOR . $photoFile;
+        if (file_put_contents($photoPath, $imageBytes, LOCK_EX) === false) {
+            throw new RuntimeException('Could not save uploaded ID image.');
+        }
+
         $statement = $db->prepare(
-            'INSERT INTO users (student_id, full_name, email, phone, school, program, password_hash)
-             VALUES (:student_id, :full_name, :email, :phone, :school, :program, :password_hash)'
+            "INSERT INTO users (student_id, full_name, email, phone, school, program, password_hash,
+                                verification_status, verification_photo)
+             VALUES (:student_id, :full_name, :email, :phone, :school, :program, :password_hash,
+                     'pending', :photo)"
         );
         try {
             $statement->execute([
@@ -566,27 +592,18 @@ try {
                 'school' => $school,
                 'program' => $program,
                 'password_hash' => password_hash($password, PASSWORD_DEFAULT),
+                'photo' => $photoFile,
             ]);
         } catch (PDOException $exception) {
+            @unlink($photoPath);
             if ($exception->getCode() === '23000') {
                 respond(409, ['error' => 'That student ID or email is already registered.']);
             }
             throw $exception;
         }
 
-        $user = [
-            'id' => (int)$db->lastInsertId(),
-            'student_id' => $studentId,
-            'name' => $name,
-            'email' => $email,
-            'phone' => $phone,
-            'school' => $school,
-            'program' => $program,
-            'role' => 'student',
-        ];
-        session_regenerate_id(true);
-        $_SESSION['user'] = $user;
-        respond(201, ['user' => $user]);
+        // The account cannot log in until an administrator approves the ID photo.
+        respond(201, ['pending' => true, 'message' => 'Account created. An administrator will verify your ID before you can log in.']);
     }
 
     if ($action === 'password-reset-request') {
@@ -797,6 +814,13 @@ try {
         $statement->execute(['identity' => $identity, 'student_id' => $identity]);
         $user = $statement->fetch();
         if ($user && password_verify($password, $user['password_hash'])) {
+            if (($user['verification_status'] ?? 'approved') === 'pending') {
+                respond(403, ['error' => 'Your account is awaiting ID verification by an administrator. Please try again later.']);
+            }
+            if (($user['verification_status'] ?? 'approved') === 'rejected') {
+                $note = trim((string)($user['verification_note'] ?? ''));
+                respond(403, ['error' => 'Your ID verification was not approved.' . ($note !== '' ? ' Administrator note: ' . $note : '') . ' Please contact the administrator.']);
+            }
             session_regenerate_id(true);
             $_SESSION['user'] = [
                 'id' => (int)$user['id'],
@@ -1440,6 +1464,69 @@ try {
         sync_damage_report_settlement($db, (int)$report['rental_id']);
         $db->commit();
         respond(200, ['ok' => true]);
+    }
+
+    if ($action === 'student-verifications' && $_SERVER['REQUEST_METHOD'] === 'GET') {
+        require_admin();
+        $statement = $db->query(
+            "SELECT id, student_id AS studentId, full_name AS name, email, phone, school, program,
+                    verification_status AS status, verification_note AS note, created_at AS createdAt
+             FROM users
+             WHERE role = 'student' AND verification_photo <> ''
+               AND verification_status IN ('pending', 'rejected')
+             ORDER BY FIELD(verification_status, 'pending', 'rejected'), created_at DESC"
+        );
+        respond(200, ['verifications' => $statement->fetchAll()]);
+    }
+
+    if ($action === 'student-verification-photo' && $_SERVER['REQUEST_METHOD'] === 'GET') {
+        require_admin();
+        $userId = filter_var($_GET['id'] ?? null, FILTER_VALIDATE_INT);
+        if (!$userId) {
+            respond(422, ['error' => 'A valid account is required.']);
+        }
+        $statement = $db->prepare('SELECT verification_photo FROM users WHERE id = :id');
+        $statement->execute(['id' => $userId]);
+        $photo = (string)($statement->fetchColumn() ?: '');
+        if (!preg_match('/^[a-f0-9]{64}\\.(jpg|png|webp)$/', $photo)) {
+            respond(404, ['error' => 'ID image not found.']);
+        }
+        $imagePath = __DIR__ . DIRECTORY_SEPARATOR . 'private_uploads' . DIRECTORY_SEPARATOR . $photo;
+        if (!is_file($imagePath)) {
+            respond(404, ['error' => 'ID image file is missing.']);
+        }
+        $mimeTypes = ['jpg' => 'image/jpeg', 'png' => 'image/png', 'webp' => 'image/webp'];
+        header('Content-Type: ' . $mimeTypes[pathinfo($imagePath, PATHINFO_EXTENSION)]);
+        header('X-Content-Type-Options: nosniff');
+        header('Cache-Control: private, no-store');
+        readfile($imagePath);
+        exit;
+    }
+
+    if ($action === 'student-verification-review' && $_SERVER['REQUEST_METHOD'] === 'PATCH') {
+        $admin = require_admin();
+        $data = request_data();
+        $userId = filter_var($data['id'] ?? null, FILTER_VALIDATE_INT);
+        $decision = (string)($data['decision'] ?? '');
+        $note = trim((string)($data['note'] ?? ''));
+        if (!$userId || !in_array($decision, ['approved', 'rejected', 'pending'], true) || strlen($note) > 500) {
+            respond(422, ['error' => 'Choose a decision and a note no longer than 500 characters.']);
+        }
+        $update = $db->prepare(
+            "UPDATE users SET verification_status = :status, verification_note = :note,
+                    verified_by = :admin, verified_at = NOW()
+             WHERE id = :id AND role = 'student'"
+        );
+        $update->execute([
+            'status' => $decision,
+            'note' => $note !== '' ? $note : null,
+            'admin' => $admin['id'],
+            'id' => $userId,
+        ]);
+        if ($update->rowCount() === 0) {
+            respond(404, ['error' => 'Student account not found or already in that state.']);
+        }
+        respond(200, ['ok' => true, 'status' => $decision]);
     }
 
     if ($action === 'users' && $_SERVER['REQUEST_METHOD'] === 'GET') {

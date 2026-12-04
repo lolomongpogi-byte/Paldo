@@ -29,6 +29,14 @@ function add_column(PDO $db, string $table, string $column, string $definition):
     }
 }
 
+// Student ID verification for sign-ups. Existing accounts default to 'approved';
+// api.php creates new sign-ups as 'pending' until an administrator approves them.
+add_column($db, 'users', 'verification_status', "ENUM('pending', 'approved', 'rejected') NOT NULL DEFAULT 'approved'");
+add_column($db, 'users', 'verification_photo', "VARCHAR(100) NOT NULL DEFAULT ''");
+add_column($db, 'users', 'verification_note', 'VARCHAR(500) NULL');
+add_column($db, 'users', 'verified_by', 'BIGINT UNSIGNED NULL DEFAULT NULL');
+add_column($db, 'users', 'verified_at', 'TIMESTAMP NULL DEFAULT NULL');
+
 add_column($db, 'rentals', 'pickup_time', "VARCHAR(30) NOT NULL DEFAULT '09:00 AM'");
 add_column($db, 'rentals', 'return_time', "VARCHAR(30) NOT NULL DEFAULT '05:00 PM'");
 add_column($db, 'rentals', 'picked_up_at', 'TIMESTAMP NULL DEFAULT NULL');

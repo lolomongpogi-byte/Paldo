@@ -181,9 +181,11 @@
       refreshButton.disabled = true;
       refreshButton.innerHTML = "<span class='loading-spinner' aria-hidden='true'></span> Loading...";
     }
-    return Promise.all([apiRequest("users"), apiRequest("admin-users")]).then(function (results) {
+    return Promise.all([apiRequest("users"), apiRequest("admin-users"), apiRequest("student-verifications")]).then(function (results) {
       state.adminData.customers = results[0].users || [];
       state.adminData.users = results[1].users || [];
+      state.adminData.verifications = results[2].verifications || [];
+      renderStudentVerifications();
       populateAdminTables();
     }).catch(function (error) {
       if (userBody) userBody.innerHTML = previousBody;
@@ -1503,6 +1505,23 @@
     $("rentalPaymentMethod").focus();
   }
 
+  function renderStudentVerifications() {
+    var box = $("adminStudentVerifications");
+    if (!box) return;
+    var list = (state.adminData && state.adminData.verifications) || [];
+    box.innerHTML = list.length ? list.map(function (v) {
+      var actions = v.status === "pending"
+        ? '<button type="button" class="btn btn-primary btn-xs" data-verify-student="' + escapeHtml(v.id) + '" data-verify-decision="approved">Approve</button> ' +
+          '<button type="button" class="btn btn-danger btn-xs" data-verify-student="' + escapeHtml(v.id) + '" data-verify-decision="rejected">Reject</button>'
+        : '<button type="button" class="btn btn-outline btn-xs" data-verify-student="' + escapeHtml(v.id) + '" data-verify-decision="approved">Approve anyway</button>';
+      return '<article class="admin-card"><strong>' + escapeHtml(v.name) + '</strong> <span class="tag tag-neutral">' +
+        escapeHtml(v.status) + '</span><p>' + escapeHtml(v.studentId) + ' · ' + escapeHtml(v.email) + ' · ' + escapeHtml(v.phone) +
+        '</p><p>' + escapeHtml(v.school) + ' · ' + escapeHtml(v.program) + '</p>' +
+        '<p><a href="api.php?action=student-verification-photo&id=' + encodeURIComponent(v.id) + '" target="_blank" rel="noopener">View ID photo</a></p>' +
+        (v.note ? '<p><strong>Note:</strong> ' + escapeHtml(v.note) + '</p>' : '') + actions + '</article>';
+    }).join("") : '<p class="empty-state">No sign-ups are waiting for verification.</p>';
+  }
+
   function populateAdminTables() {
     var iBody = $("admInventoryBody");
     if (iBody) {
@@ -2135,6 +2154,26 @@
         }).then(function () {
           showToast("Student item listing #" + removeListingId + " removed.", "success");
           return loadAdminOperations();
+        }).catch(showRequestError);
+        return;
+      }
+
+      if (t.matches("[data-verify-student]")) {
+        var verifyId = t.getAttribute("data-verify-student");
+        var verifyDecision = t.getAttribute("data-verify-decision");
+        var verifyNote = window.prompt(verifyDecision === "approved"
+          ? "Optional note:" : "Reason for rejecting this ID (shown to the student):");
+        if (verifyNote === null) return;
+        if (verifyDecision === "rejected" && !verifyNote.trim()) {
+          showToast("Enter a reason before rejecting.", "error");
+          return;
+        }
+        apiRequest("student-verification-review", {
+          method: "PATCH",
+          body: { id: verifyId, decision: verifyDecision, note: verifyNote.trim() }
+        }).then(function () {
+          showToast(verifyDecision === "approved" ? "Student approved. They can now log in." : "Sign-up rejected.", "success");
+          return loadAdminUsers();
         }).catch(showRequestError);
         return;
       }
@@ -3019,23 +3058,36 @@
           showToast("Passwords do not match.", "error");
           return;
         }
-        apiRequest("register", {
-          method: "POST",
-          body: {
-            name: $("regName").value.trim(),
-            studentId: $("regSid").value.trim(),
-            email: $("regEmail").value.trim(),
-            phone: $("regPhone").value.trim(),
-            school: "Cebu Technological University - Daanbantayan Campus",
-            program: $("regProgram").value.trim(),
-            password: $("regPass").value
-          }
-        }).then(function (data) {
-          hideModal("registerModal");
-          loginUser(data.user);
-          Promise.all([loadRentals(), loadSettings()]).catch(showRequestError);
-          showToast("Account created successfully.", "success");
-        }).catch(showRequestError);
+        var idFile = $("regIdPhoto").files[0];
+        if (!idFile || idFile.size > 4 * 1024 * 1024 ||
+            !["image/jpeg", "image/png", "image/webp"].includes(idFile.type)) {
+          showToast("Choose a JPEG, PNG, or WebP photo of your ID no larger than 4 MB.", "error");
+          return;
+        }
+        var idReader = new FileReader();
+        idReader.onerror = function () {
+          showToast("The ID image could not be read. Choose it again and retry.", "error");
+        };
+        idReader.onload = function () {
+          apiRequest("register", {
+            method: "POST",
+            body: {
+              name: $("regName").value.trim(),
+              studentId: $("regSid").value.trim(),
+              email: $("regEmail").value.trim(),
+              phone: $("regPhone").value.trim(),
+              school: "Cebu Technological University - Daanbantayan Campus",
+              program: $("regProgram").value.trim(),
+              password: $("regPass").value,
+              idPhoto: idReader.result
+            }
+          }).then(function () {
+            hideModal("registerModal");
+            $("registerForm").reset();
+            showToast("Account created. An administrator will verify your ID before you can log in.", "success");
+          }).catch(showRequestError);
+        };
+        idReader.readAsDataURL(idFile);
       });
     }
 
