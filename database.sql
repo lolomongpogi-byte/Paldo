@@ -8,6 +8,11 @@ CREATE TABLE IF NOT EXISTS users (
   program VARCHAR(190) NOT NULL,
   password_hash VARCHAR(255) NOT NULL,
   role ENUM('student', 'admin') NOT NULL DEFAULT 'student',
+  verification_status ENUM('pending', 'approved', 'rejected') NOT NULL DEFAULT 'approved',
+  verification_photo VARCHAR(100) NOT NULL DEFAULT '',
+  verification_note VARCHAR(500) NULL,
+  verified_by BIGINT UNSIGNED NULL DEFAULT NULL,
+  verified_at TIMESTAMP NULL DEFAULT NULL,
   created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
 ) ENGINE=InnoDB;
 
