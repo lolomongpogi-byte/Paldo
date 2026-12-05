@@ -1,7 +1,24 @@
 <?php
 declare(strict_types=1);
+date_default_timezone_set('Asia/Manila');
 require_once __DIR__ . '/mailer.php';
 const SYSTEM_OWNER_EMAIL = 'rohrerz090844339@gmail.com';
+const CAMPUS_NAME = 'Cebu Technological University, Daanbantayan Campus';
+const CAMPUS_ADDRESS = 'Cebu Technological University, Daanbantayan Campus, Agujo, Daanbantayan, Cebu';
+const RENTAL_STATIONS = [
+    'CODETECH office',
+    'SSG office',
+    'Kalambuan Gymnatorium',
+    'University Library',
+    'Tmf Office',
+    'Smart Room',
+    'Student Lounge',
+    'Canteen',
+    'ROTC building',
+    'Education building',
+    'COTE building',
+    'Administration Building',
+];
 
 header('Content-Type: application/json; charset=utf-8');
 header('Cache-Control: no-store');
@@ -20,6 +37,41 @@ function respond(int $status, array $payload): void
     http_response_code($status);
     echo json_encode($payload, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
     exit;
+}
+
+function hub_time_minutes(string $value): ?int
+{
+    if (!preg_match('/^(\d{1,2}):([0-5]\d)\s*(AM|PM)$/i', trim($value), $matches)) {
+        return null;
+    }
+    $hour = (int)$matches[1];
+    if ($hour < 1 || $hour > 12) {
+        return null;
+    }
+    return (($hour % 12) + (strtoupper($matches[3]) === 'PM' ? 12 : 0)) * 60 + (int)$matches[2];
+}
+
+function require_hub_open(PDO $db): void
+{
+    $settings = $db->query(
+        'SELECT hub_open_time, hub_close_time FROM system_settings WHERE id = 1'
+    )->fetch();
+    $openLabel = trim((string)($settings['hub_open_time'] ?? ''));
+    $closeLabel = trim((string)($settings['hub_close_time'] ?? ''));
+    $openMinutes = hub_time_minutes($openLabel);
+    $closeMinutes = hub_time_minutes($closeLabel);
+    if ($openMinutes === null || $closeMinutes === null || $closeMinutes <= $openMinutes) {
+        error_log('Rental ordering blocked: invalid Daanbantayan Campus hub hours.');
+        respond(503, ['error' => 'The campus hub hours are invalid. Please contact an administrator.']);
+    }
+
+    $nowMinutes = (int)date('G') * 60 + (int)date('i');
+    if ($nowMinutes < $openMinutes || $nowMinutes >= $closeMinutes) {
+        respond(409, [
+            'error' => 'Rental ordering is closed right now. Orders are accepted from ' .
+                $openLabel . ' to ' . $closeLabel . ' Philippine Time. Please try again during hub hours.',
+        ]);
+    }
 }
 
 function database(): PDO
@@ -53,6 +105,7 @@ function database(): PDO
                 PDO::ATTR_EMULATE_PREPARES => false,
             ]
         );
+        $connection->exec("SET time_zone = '+08:00'");
     } catch (PDOException $exception) {
         error_log('Database connection failed: ' . $exception->getMessage());
         respond(503, [
@@ -299,6 +352,68 @@ function ensure_overdue_assessment_columns(PDO $db): void
     }
 }
 
+function ensure_rental_contact_station_columns(PDO $db): void
+{
+    $columns = [
+        'rentals' => [
+            'contact_phone' => "VARCHAR(30) NOT NULL DEFAULT ''",
+            'pickup_station' => 'VARCHAR(100) NULL DEFAULT NULL',
+        ],
+        'rental_returns' => [
+            'return_station' => 'VARCHAR(100) NULL DEFAULT NULL',
+        ],
+    ];
+    $statement = $db->prepare(
+        'SELECT COUNT(*) FROM information_schema.columns
+         WHERE table_schema = DATABASE() AND table_name = :table_name AND column_name = :column_name'
+    );
+    foreach ($columns as $tableName => $tableColumns) {
+        foreach ($tableColumns as $name => $definition) {
+            $statement->execute(['table_name' => $tableName, 'column_name' => $name]);
+            if ((int)$statement->fetchColumn() === 0) {
+                $db->exec('ALTER TABLE `' . $tableName . '` ADD COLUMN `' . $name . '` ' . $definition);
+            }
+        }
+    }
+}
+
+function ensure_used_listing_contact_column(PDO $db): void
+{
+    $statement = $db->prepare(
+        'SELECT COUNT(*) FROM information_schema.columns
+         WHERE table_schema = DATABASE() AND table_name = :table_name AND column_name = :column_name'
+    );
+    $statement->execute(['table_name' => 'used_item_listings', 'column_name' => 'contact_phone']);
+    if ((int)$statement->fetchColumn() === 0) {
+        $db->exec("ALTER TABLE used_item_listings ADD COLUMN contact_phone VARCHAR(30) NOT NULL DEFAULT ''");
+    }
+}
+
+function ensure_campus_verifications_table(PDO $db): void
+{
+    $db->exec(
+        "CREATE TABLE IF NOT EXISTS campus_verifications (
+            id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+            user_id BIGINT UNSIGNED NOT NULL UNIQUE,
+            student_id_photo VARCHAR(100) NULL DEFAULT NULL,
+            status ENUM('pending', 'approved', 'rejected') NOT NULL DEFAULT 'pending',
+            review_note VARCHAR(500) NULL,
+            reviewed_by BIGINT UNSIGNED NULL DEFAULT NULL,
+            reviewed_at TIMESTAMP NULL DEFAULT NULL,
+            created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            CONSTRAINT campus_verifications_user_fk FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+            CONSTRAINT campus_verifications_admin_fk FOREIGN KEY (reviewed_by) REFERENCES admin_users(id),
+            INDEX campus_verifications_status_created_idx (status, created_at)
+        ) ENGINE=InnoDB"
+    );
+    $db->exec(
+        "INSERT INTO campus_verifications (user_id, status)
+         SELECT u.id, 'approved'
+         FROM users u LEFT JOIN campus_verifications v ON v.user_id = u.id
+         WHERE v.user_id IS NULL"
+    );
+}
+
 function rental_financial_status(PDO $db, int $rentalId, float $rentalDeposit): array
 {
     $payments = $db->prepare(
@@ -447,6 +562,13 @@ function required_string(array $data, string $key, int $maxLength): string
     return $value;
 }
 
+function valid_contact_phone(string $phone): bool
+{
+    $digits = preg_replace('/\D/', '', $phone);
+    return preg_match('/^\+?[0-9][0-9\s().-]*$/', $phone) === 1 &&
+        is_string($digits) && strlen($digits) >= 7 && strlen($digits) <= 15;
+}
+
 function ensure_password_reset_table(PDO $db): void
 {
     $db->exec(
@@ -519,6 +641,7 @@ try {
     }
 
     if ($action === 'availability' && $_SERVER['REQUEST_METHOD'] === 'GET') {
+        require_hub_open($db);
         $itemId = filter_var($_GET['itemId'] ?? null, FILTER_VALIDATE_INT);
         $days = filter_var($_GET['days'] ?? null, FILTER_VALIDATE_INT);
         $startDate = (string)($_GET['startDate'] ?? '');
@@ -530,9 +653,11 @@ try {
         if ($days && $days > $maxDur) {
             respond(422, ['error' => 'Rental duration of ' . $days . ' days exceeds the campus limit of ' . $maxDur . ' days. Maximum allowed is ' . $maxDur . ' days.']);
         }
-        if (!$itemId || !$days || $days < 1 ||
-            !valid_iso_date($startDate) || $startDate < date('Y-m-d')) {
+        if (!$itemId || !$days || $days < 1 || !valid_iso_date($startDate)) {
             respond(422, ['error' => 'Choose a valid future start date and rental duration (1 to ' . $maxDur . ' days).']);
+        }
+        if ($startDate < date('Y-m-d')) {
+            respond(422, ['error' => 'The selected rental start date has passed. Choose today or a future date using Philippine Time.']);
         }
         $dueDate = (new DateTimeImmutable($startDate))->modify('+' . $days . ' days')->format('Y-m-d');
         $available = available_units_for_period($db, $itemId, $startDate, $dueDate);
@@ -541,23 +666,58 @@ try {
 
     if ($action === 'register') {
         require_method('POST');
+        ensure_campus_verifications_table($db);
         $data = request_data();
         $name = required_string($data, 'name', 140);
         $studentId = required_string($data, 'studentId', 40);
         $email = filter_var(trim((string)($data['email'] ?? '')), FILTER_VALIDATE_EMAIL);
         $phone = required_string($data, 'phone', 30);
-        $school = 'Cebu Technological University - Daanbantayan Campus';
+        $school = CAMPUS_NAME;
         $program = required_string($data, 'program', 190);
         $password = (string)($data['password'] ?? '');
+        $photoData = (string)($data['campusIdPhoto'] ?? '');
+        if (($data['campusConfirmed'] ?? false) !== true) {
+            respond(422, ['error' => 'Confirm that you are enrolled at CTU Daanbantayan Campus and that this is your valid student ID.']);
+        }
         if ($email === false || strlen($password) < 8 || strlen($password) > 200) {
             respond(422, ['error' => 'Enter a valid email and a password of at least 8 characters.']);
         }
 
-        $statement = $db->prepare(
-            'INSERT INTO users (student_id, full_name, email, phone, school, program, password_hash)
-             VALUES (:student_id, :full_name, :email, :phone, :school, :program, :password_hash)'
-        );
+        if (!preg_match('/^data:image\\/(jpeg|png|webp);base64,([A-Za-z0-9+\\/=]+)$/', $photoData, $photoMatch)) {
+            respond(422, ['error' => 'Upload a clear JPEG, PNG, or WebP image of your CTU Daanbantayan Campus student ID.']);
+        }
+        $imageBytes = base64_decode($photoMatch[2], true);
+        if ($imageBytes === false || strlen($imageBytes) === 0 || strlen($imageBytes) > 4 * 1024 * 1024) {
+            respond(422, ['error' => 'Student ID images must be no larger than 4 MB.']);
+        }
+        $fileInfo = new finfo(FILEINFO_MIME_TYPE);
+        $mimeType = $fileInfo->buffer($imageBytes);
+        $extensions = ['image/jpeg' => 'jpg', 'image/png' => 'png', 'image/webp' => 'webp'];
+        if (!isset($extensions[$mimeType])) {
+            respond(422, ['error' => 'The uploaded file is not a supported image.']);
+        }
+
+        $uploadDirectory = __DIR__ . DIRECTORY_SEPARATOR . 'private_uploads';
+        if (!is_dir($uploadDirectory) &&
+            !mkdir($uploadDirectory, 0700, true) && !is_dir($uploadDirectory)) {
+            throw new RuntimeException('Could not create private campus ID storage.');
+        }
+        $photoFile = bin2hex(random_bytes(32)) . '.' . $extensions[$mimeType];
+        $photoPath = $uploadDirectory . DIRECTORY_SEPARATOR . $photoFile;
+        $bytesWritten = file_put_contents($photoPath, $imageBytes, LOCK_EX);
+        if ($bytesWritten !== strlen($imageBytes)) {
+            if (is_file($photoPath)) {
+                unlink($photoPath);
+            }
+            throw new RuntimeException('Could not save uploaded campus ID image.');
+        }
+
         try {
+            $db->beginTransaction();
+            $statement = $db->prepare(
+                'INSERT INTO users (student_id, full_name, email, phone, school, program, password_hash)
+                 VALUES (:student_id, :full_name, :email, :phone, :school, :program, :password_hash)'
+            );
             $statement->execute([
                 'student_id' => $studentId,
                 'full_name' => $name,
@@ -567,26 +727,32 @@ try {
                 'program' => $program,
                 'password_hash' => password_hash($password, PASSWORD_DEFAULT),
             ]);
-        } catch (PDOException $exception) {
-            if ($exception->getCode() === '23000') {
+            $verification = $db->prepare(
+                "INSERT INTO campus_verifications (user_id, student_id_photo, status)
+                 VALUES (:user_id, :photo, 'pending')"
+            );
+            $verification->execute([
+                'user_id' => (int)$db->lastInsertId(),
+                'photo' => $photoFile,
+            ]);
+            $db->commit();
+        } catch (Throwable $exception) {
+            if ($db->inTransaction()) {
+                $db->rollBack();
+            }
+            if (is_file($photoPath)) {
+                unlink($photoPath);
+            }
+            if ($exception instanceof PDOException && $exception->getCode() === '23000') {
                 respond(409, ['error' => 'That student ID or email is already registered.']);
             }
             throw $exception;
         }
-
-        $user = [
-            'id' => (int)$db->lastInsertId(),
-            'student_id' => $studentId,
-            'name' => $name,
-            'email' => $email,
-            'phone' => $phone,
-            'school' => $school,
-            'program' => $program,
-            'role' => 'student',
-        ];
-        session_regenerate_id(true);
-        $_SESSION['user'] = $user;
-        respond(201, ['user' => $user]);
+        respond(201, [
+            'ok' => true,
+            'status' => 'pending',
+            'message' => 'Signup received. A campus administrator must verify your student ID before you can log in.',
+        ]);
     }
 
     if ($action === 'password-reset-request') {
@@ -789,6 +955,7 @@ try {
 
     if ($action === 'login') {
         require_method('POST');
+        ensure_campus_verifications_table($db);
         $data = request_data();
         $identity = trim(required_string($data, 'identity', 190));
         $password = trim((string)($data['password'] ?? ''));
@@ -797,6 +964,21 @@ try {
         $statement->execute(['identity' => $identity, 'student_id' => $identity]);
         $user = $statement->fetch();
         if ($user && password_verify($password, $user['password_hash'])) {
+            $verificationQuery = $db->prepare(
+                'SELECT status, review_note FROM campus_verifications WHERE user_id = :user_id LIMIT 1'
+            );
+            $verificationQuery->execute(['user_id' => $user['id']]);
+            $verification = $verificationQuery->fetch();
+            if (!$verification || $verification['status'] !== 'approved') {
+                if ($verification && $verification['status'] === 'rejected') {
+                    $error = 'Your campus ID verification was not approved. Contact the CTU Daanbantayan administrator for next steps.';
+                    if (!empty($verification['review_note'])) {
+                        $error .= ' Review note: ' . $verification['review_note'];
+                    }
+                    respond(403, ['error' => $error]);
+                }
+                respond(403, ['error' => 'Your account is pending CTU Daanbantayan Campus ID verification. You can log in after an administrator approves it.']);
+            }
             session_regenerate_id(true);
             $_SESSION['user'] = [
                 'id' => (int)$user['id'],
@@ -835,7 +1017,7 @@ try {
                 'name' => $admin['full_name'],
                 'email' => $admin['email'],
                 'phone' => '',
-                'school' => 'Cebu Technological University',
+                'school' => CAMPUS_ADDRESS,
                 'program' => 'Administrator',
                 'role' => 'admin',
             ];
@@ -909,7 +1091,7 @@ try {
         $name = required_string($data, 'name', 140);
         $email = filter_var(trim((string)($data['email'] ?? '')), FILTER_VALIDATE_EMAIL);
         $phone = required_string($data, 'phone', 30);
-        $school = required_string($data, 'school', 190);
+        $school = CAMPUS_NAME;
         $program = required_string($data, 'program', 190);
         $password = (string)($data['password'] ?? '');
         if ($email === false) {
@@ -1028,12 +1210,15 @@ try {
     }
 
     if ($action === 'rentals' && $_SERVER['REQUEST_METHOD'] === 'GET') {
+        ensure_rental_contact_station_columns($db);
         ensure_overdue_assessment_columns($db);
         sync_overdue_records($db);
         $admin = current_admin();
         if ($admin !== null) {
             $sql = 'SELECT r.id, u.full_name AS student, u.student_id AS studentId,
+                        COALESCE(NULLIF(r.contact_phone, \'\'), u.phone) AS studentPhone,
                         i.name AS itemName, r.start_date AS startDate, r.due_date AS dueDate,
+                        r.pickup_station AS pickupStation,
                         r.pickup_time AS pickupTime, r.return_time AS returnTime, r.picked_up_at AS pickedUpAt,
                         r.daily_rate AS dailyRate, r.deposit, r.payment_method AS paymentMethod, r.status,
                         CAST(i.stock_total AS SIGNED) - CAST((SELECT COUNT(*)
@@ -1043,7 +1228,7 @@ try {
                               AND booked.status IN (\'approved\', \'active\')
                               AND booked.start_date < r.due_date
                               AND (booked.status = \'active\' OR booked.due_date > r.start_date)) AS SIGNED) AS availableAtDates,
-                        rr.returned_at AS returnDate, rr.condition_on_return AS returnCondition,
+                        rr.returned_at AS returnDate, rr.return_station AS returnStation, rr.condition_on_return AS returnCondition,
                         rr.notes AS returnNotes
                  FROM rentals r JOIN users u ON u.id = r.user_id
                  JOIN inventory i ON i.id = r.inventory_id
@@ -1061,10 +1246,11 @@ try {
         $user = require_user();
         $statement = $db->prepare(
             'SELECT r.id, i.name AS itemName, r.start_date AS startDate, r.due_date AS dueDate,
+                    r.pickup_station AS pickupStation,
                     r.pickup_time AS pickupTime, r.return_time AS returnTime, r.picked_up_at AS pickedUpAt,
                     r.daily_rate AS dailyRate, r.deposit, r.payment_method AS paymentMethod, r.status,
                     r.student_confirmed_at AS studentConfirmedAt,
-                    rr.returned_at AS returnDate, rr.condition_on_return AS returnCondition,
+                    rr.returned_at AS returnDate, rr.return_station AS returnStation, rr.condition_on_return AS returnCondition,
                     rr.notes AS returnNotes
              FROM rentals r JOIN inventory i ON i.id = r.inventory_id
              LEFT JOIN rental_returns rr ON rr.rental_id = r.id
@@ -1893,6 +2079,94 @@ try {
         respond(200, ['ok' => true]);
     }
 
+    if ($action === 'campus-verifications' && $_SERVER['REQUEST_METHOD'] === 'GET') {
+        $admin = require_admin();
+        ensure_campus_verifications_table($db);
+        if (!is_system_owner($admin)) {
+            respond(200, ['verifications' => [], 'isOwner' => false]);
+        }
+        $statement = $db->query(
+            "SELECT v.user_id AS userId, v.status, v.created_at AS createdAt,
+                    u.student_id AS studentId, u.full_name AS name, u.email, u.phone,
+                    u.program, u.school,
+                    CONCAT('api.php?action=campus-verification-photo&id=', v.user_id) AS photoUrl
+             FROM campus_verifications v
+             JOIN users u ON u.id = v.user_id
+             WHERE v.status = 'pending'
+             ORDER BY v.created_at ASC"
+        );
+        respond(200, ['verifications' => $statement->fetchAll(), 'isOwner' => true]);
+    }
+
+    if ($action === 'campus-verification-review' && $_SERVER['REQUEST_METHOD'] === 'PATCH') {
+        require_method('PATCH');
+        $admin = require_system_owner();
+        ensure_campus_verifications_table($db);
+        $data = request_data();
+        $userId = filter_var($data['userId'] ?? null, FILTER_VALIDATE_INT);
+        $decision = (string)($data['decision'] ?? '');
+        $note = trim((string)($data['note'] ?? ''));
+        if (!$userId || !in_array($decision, ['approved', 'rejected'], true) ||
+            strlen($note) > 500 || ($decision === 'rejected' && $note === '')) {
+            respond(422, ['error' => 'Choose approve or reject and provide a rejection reason of no more than 500 characters.']);
+        }
+        $db->beginTransaction();
+        $verificationQuery = $db->prepare(
+            "SELECT status FROM campus_verifications WHERE user_id = :user_id FOR UPDATE"
+        );
+        $verificationQuery->execute(['user_id' => $userId]);
+        $verification = $verificationQuery->fetch();
+        if (!$verification || $verification['status'] !== 'pending') {
+            $db->rollBack();
+            respond(409, ['error' => 'This campus ID verification is no longer pending review. Refresh the list.']);
+        }
+        $update = $db->prepare(
+            'UPDATE campus_verifications
+             SET status = :status, review_note = :note, reviewed_by = :reviewed_by, reviewed_at = NOW()
+             WHERE user_id = :user_id AND status = \'pending\''
+        );
+        $update->execute([
+            'status' => $decision,
+            'note' => $note === '' ? null : $note,
+            'reviewed_by' => $admin['id'],
+            'user_id' => $userId,
+        ]);
+        if ($update->rowCount() !== 1) {
+            $db->rollBack();
+            respond(409, ['error' => 'This campus ID verification changed during review. Refresh the list.']);
+        }
+        $db->commit();
+        respond(200, ['ok' => true, 'status' => $decision]);
+    }
+
+    if ($action === 'campus-verification-photo' && $_SERVER['REQUEST_METHOD'] === 'GET') {
+        require_system_owner();
+        ensure_campus_verifications_table($db);
+        $userId = filter_var($_GET['id'] ?? null, FILTER_VALIDATE_INT);
+        if (!$userId) {
+            respond(422, ['error' => 'A valid student account is required.']);
+        }
+        $statement = $db->prepare(
+            'SELECT student_id_photo FROM campus_verifications WHERE user_id = :user_id LIMIT 1'
+        );
+        $statement->execute(['user_id' => $userId]);
+        $photoFile = $statement->fetchColumn();
+        if (!$photoFile || !preg_match('/^[a-f0-9]{64}\\.(jpg|png|webp)$/', $photoFile)) {
+            respond(404, ['error' => 'Student ID image not found.']);
+        }
+        $imagePath = __DIR__ . DIRECTORY_SEPARATOR . 'private_uploads' .
+            DIRECTORY_SEPARATOR . $photoFile;
+        if (!is_file($imagePath)) {
+            respond(404, ['error' => 'Student ID image file is missing.']);
+        }
+        $mimeTypes = ['jpg' => 'image/jpeg', 'png' => 'image/png', 'webp' => 'image/webp'];
+        header('Content-Type: ' . $mimeTypes[pathinfo($imagePath, PATHINFO_EXTENSION)]);
+        header('X-Content-Type-Options: nosniff');
+        header('Cache-Control: private, no-store');
+        readfile($imagePath);
+        exit;
+    }
+
     if ($action === 'rental-provider-applications' && $_SERVER['REQUEST_METHOD'] === 'GET') {
         $admin = current_admin();
         if ($admin !== null) {
@@ -2263,6 +2537,7 @@ try {
     }
 
     if ($action === 'used-listings' && $_SERVER['REQUEST_METHOD'] === 'GET') {
+        ensure_used_listing_contact_column($db);
         $admin = current_admin();
         if ($admin !== null) {
             if (!is_system_owner($admin)) {
@@ -2275,7 +2550,8 @@ try {
                         l.category, l.item_condition AS `condition`, l.meetup_location AS meetupLocation,
                         l.meetup_date AS meetupDate, l.meetup_time AS meetupTime,
                         l.status, l.admin_note AS adminNote, DATE(l.created_at) AS date,
-                        u.full_name AS seller, u.student_id AS studentId, u.email AS sellerEmail
+                        u.full_name AS seller, u.student_id AS studentId, u.email AS sellerEmail,
+                        COALESCE(NULLIF(l.contact_phone, \'\'), u.phone) AS sellerPhone
                  FROM used_item_listings l JOIN users u ON u.id = l.seller_id
                  ORDER BY l.created_at DESC'
             );
@@ -2308,6 +2584,7 @@ try {
     if ($action === 'used-listings' && $_SERVER['REQUEST_METHOD'] === 'POST') {
         require_method('POST');
         $user = require_user();
+        ensure_used_listing_contact_column($db);
         $data = request_data();
         $listingType = (string)($data['listingType'] ?? '');
         $title = required_string($data, 'title', 190);
@@ -2322,11 +2599,14 @@ try {
         $deposit = null;
         $total = null;
         $category = null;
+        $contactPhone = '';
         if ($listingType === 'sale') {
             $price = filter_var($data['askingPrice'] ?? null, FILTER_VALIDATE_FLOAT);
+            $contactPhone = required_string($data, 'contactPhone', 30);
             if (($data['contactConsent'] ?? false) !== true ||
+                !valid_contact_phone($contactPhone) ||
                 $price === false || $price < 0 || $price > 99999999.99) {
-                respond(422, ['error' => 'Enter a valid asking price and consent to share your contact email for approved sale listings.']);
+                respond(422, ['error' => 'Enter a valid contact number and asking price, and consent to share your contact email for approved sale listings.']);
             }
         } else {
             $provider = $db->prepare(
@@ -2356,12 +2636,15 @@ try {
         if ($meetupDate !== '' && !valid_iso_date($meetupDate)) {
             respond(422, ['error' => 'Enter a valid pickup date (YYYY-MM-DD).']);
         }
+        if ($listingType === 'sale' && !in_array($meetupLocation, RENTAL_STATIONS, true)) {
+            respond(422, ['error' => 'Choose a campus meetup station from the list.']);
+        }
         $insert = $db->prepare(
             'INSERT INTO used_item_listings
              (seller_id, listing_type, title, description, asking_price, daily_rate, deposit,
-              stock_total, category, item_condition, meetup_location, meetup_date, meetup_time, contact_consent_at)
+              stock_total, category, item_condition, meetup_location, meetup_date, meetup_time, contact_phone, contact_consent_at)
              VALUES (:seller_id, :listing_type, :title, :description, :price, :daily_rate, :deposit,
-              :stock_total, :category, :condition, :meetup_location, :meetup_date, :meetup_time, :contact_consent_at)'
+              :stock_total, :category, :condition, :meetup_location, :meetup_date, :meetup_time, :contact_phone, :contact_consent_at)'
         );
         $insert->execute([
             'seller_id' => $user['id'],
@@ -2377,6 +2660,7 @@ try {
             'meetup_location' => $meetupLocation === '' ? null : $meetupLocation,
             'meetup_date' => $meetupDate === '' ? null : $meetupDate,
             'meetup_time' => $meetupTime === '' ? null : $meetupTime,
+            'contact_phone' => $contactPhone,
             'contact_consent_at' => $listingType === 'sale' ? date('Y-m-d H:i:s') : null,
         ]);
         respond(201, ['id' => (string)$db->lastInsertId()]);
@@ -2429,6 +2713,11 @@ try {
         $finalMeetup = $meetupLocation !== '' ? $meetupLocation : ($listing['meetup_location'] ?? null);
         $finalMeetupDate = $meetupDate !== '' ? $meetupDate : ($listing['meetup_date'] ?? null);
         $finalMeetupTime = $meetupTime !== '' ? $meetupTime : ($listing['meetup_time'] ?? null);
+        if ($status === 'approved' && $listing['listing_type'] === 'sale' &&
+            !in_array($finalMeetup, RENTAL_STATIONS, true)) {
+            $db->rollBack();
+            respond(422, ['error' => 'Choose one of the listed campus meetup stations before approving this sale.']);
+        }
         $update = $db->prepare(
             "UPDATE used_item_listings
              SET status = :status, admin_note = :note, meetup_location = :meetup_location,
@@ -2969,7 +3258,7 @@ try {
                     'rental_id' => $rental['id'],
                     'subject' => 'Due Today Reminder',
                     'message' => 'Friendly reminder: Your rental of ' . $rental['item'] . ' (LN-' . $rental['id'] .
-                        ') is due today (' . $rental['dueDate'] . '). Please return equipment to the CTU Student Hub on time.',
+                        ') is due today (' . $rental['dueDate'] . '). Please return equipment to the designated rental location at CTU Daanbantayan Campus on time.',
                     'created_by' => $admin['id'],
                 ]);
             }
@@ -3171,6 +3460,8 @@ try {
         if ($user === null) {
             respond(401, ['error' => 'Please log in to continue.']);
         }
+        require_hub_open($db);
+        ensure_rental_contact_station_columns($db);
         ensure_overdue_assessment_columns($db);
         sync_overdue_records($db);
         $data = request_data();
@@ -3179,6 +3470,8 @@ try {
         $days = filter_var($data['days'] ?? null, FILTER_VALIDATE_INT);
         $paymentMethod = (string)($data['paymentMethod'] ?? '');
         $startDate = (string)($data['startDate'] ?? '');
+        $contactPhone = required_string($data, 'contactPhone', 30);
+        $pickupStation = required_string($data, 'pickupStation', 100);
         $settings = $db->query(
             'SELECT max_duration_days, deposit_percent FROM system_settings WHERE id = 1'
         )->fetch();
@@ -3190,9 +3483,16 @@ try {
             respond(422, ['error' => 'Rental duration of ' . $days . ' days exceeds the campus limit of ' . $maxDuration . ' days. Maximum allowed is ' . $maxDuration . ' days.']);
         }
         if (!$itemId || !$days || $days < 1 ||
-            !valid_iso_date($startDate) || $startDate < date('Y-m-d') ||
+            !valid_iso_date($startDate) ||
             !in_array($paymentMethod, ['Cash', 'GCash', 'Maya'], true)) {
             respond(422, ['error' => 'Choose an item, a valid start date, a duration from 1 to ' . $maxDuration . ' days, and a valid payment method.']);
+        }
+        if (!valid_contact_phone($contactPhone) ||
+            !in_array($pickupStation, RENTAL_STATIONS, true)) {
+            respond(422, ['error' => 'Enter a valid contact number and choose a pickup station from the list.']);
+        }
+        if ($startDate < date('Y-m-d')) {
+            respond(422, ['error' => 'The selected rental start date has passed. Choose today or a future date using Philippine Time.']);
         }
         $dueDate = (new DateTimeImmutable($startDate))->modify('+' . $days . ' days')->format('Y-m-d');
         $db->beginTransaction();
@@ -3230,13 +3530,15 @@ try {
         if (empty($returnTime)) $returnTime = '05:00 PM';
 
         $insert = $db->prepare(
-            "INSERT INTO rentals (user_id, inventory_id, start_date, due_date, pickup_time, return_time, daily_rate, deposit, payment_method, status)
-             VALUES (:user_id, :inventory_id, :start_date, :due_date, :pickup_time, :return_time, :daily_rate, :deposit, :payment_method, :status)"
+            "INSERT INTO rentals (user_id, inventory_id, start_date, due_date, contact_phone, pickup_station, pickup_time, return_time, daily_rate, deposit, payment_method, status)
+             VALUES (:user_id, :inventory_id, :start_date, :due_date, :contact_phone, :pickup_station, :pickup_time, :return_time, :daily_rate, :deposit, :payment_method, :status)"
         );
         $insert->bindValue(':user_id', $targetUserId, PDO::PARAM_INT);
         $insert->bindValue(':inventory_id', $itemId, PDO::PARAM_INT);
         $insert->bindValue(':start_date', $startDate);
         $insert->bindValue(':due_date', $dueDate);
+        $insert->bindValue(':contact_phone', $contactPhone);
+        $insert->bindValue(':pickup_station', $pickupStation);
         $insert->bindValue(':pickup_time', $pickupTime);
         $insert->bindValue(':return_time', $returnTime);
         $insert->bindValue(':daily_rate', $item['daily_rate']);
@@ -3557,14 +3859,16 @@ try {
     if ($action === 'rental-return') {
         require_method('PATCH');
         $admin = require_admin();
+        ensure_rental_contact_station_columns($db);
         ensure_overdue_assessment_columns($db);
         $data = request_data();
         $rentalId = filter_var($data['id'] ?? null, FILTER_VALIDATE_INT);
         $condition = (string)($data['condition'] ?? 'Good');
         $notes = trim((string)($data['notes'] ?? ''));
+        $returnStation = trim((string)($data['returnStation'] ?? ''));
         if (!$rentalId || !in_array($condition, ['Excellent', 'Good', 'Fair', 'Damaged'], true) ||
-            strlen($notes) > 2000) {
-            respond(422, ['error' => 'Choose a valid rental, return condition, and note of no more than 2,000 characters.']);
+            strlen($notes) > 2000 || !in_array($returnStation, RENTAL_STATIONS, true)) {
+            respond(422, ['error' => 'Choose a valid rental, return station, return condition, and note of no more than 2,000 characters.']);
         }
         $db->beginTransaction();
         $rentalQuery = $db->prepare(
@@ -3590,12 +3894,13 @@ try {
         );
         $overdueInsert->execute(['rental_id' => $rentalId]);
         $returnInsert = $db->prepare(
-            'INSERT INTO rental_returns (rental_id, processed_by, condition_on_return, notes)
-             VALUES (:rental_id, :processed_by, :condition, :notes)'
+            'INSERT INTO rental_returns (rental_id, processed_by, return_station, condition_on_return, notes)
+             VALUES (:rental_id, :processed_by, :return_station, :condition, :notes)'
         );
         $returnInsert->execute([
             'rental_id' => $rentalId,
             'processed_by' => $admin['id'],
+            'return_station' => $returnStation,
             'condition' => $condition,
             'notes' => $notes === '' ? null : $notes,
         ]);

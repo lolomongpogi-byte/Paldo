@@ -1,9 +1,74 @@
 (function () {
-  function todayLocal() {
-    var date = new Date();
-    return date.getFullYear() + "-" +
-      String(date.getMonth() + 1).padStart(2, "0") + "-" +
-      String(date.getDate()).padStart(2, "0");
+  var CAMPUS_NAME = "Cebu Technological University, Daanbantayan Campus";
+
+  function todayPhilippines() {
+    var parts = new Intl.DateTimeFormat("en-US", {
+      timeZone: "Asia/Manila",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit"
+    }).formatToParts(new Date());
+    var values = {};
+    for (var i = 0; i < parts.length; i++) {
+      values[parts[i].type] = parts[i].value;
+    }
+    return values.year + "-" + values.month + "-" + values.day;
+  }
+
+  function philippinesMinutesNow() {
+    var parts = new Intl.DateTimeFormat("en-US", {
+      timeZone: "Asia/Manila",
+      hour: "2-digit",
+      minute: "2-digit",
+      hourCycle: "h23"
+    }).formatToParts(new Date());
+    var values = {};
+    for (var i = 0; i < parts.length; i++) {
+      values[parts[i].type] = parts[i].value;
+    }
+    return Number(values.hour) * 60 + Number(values.minute);
+  }
+
+  function hubTimeMinutes(value) {
+    var match = /^(\d{1,2}):([0-5]\d)\s*(AM|PM)$/i.exec(String(value || "").trim());
+    if (!match) return null;
+    var hour = Number(match[1]);
+    if (hour < 1 || hour > 12) return null;
+    return ((hour % 12) + (match[3].toUpperCase() === "PM" ? 12 : 0)) * 60 + Number(match[2]);
+  }
+
+  function rentalOrderGate() {
+    var openLabel = state.settings.hubOpenTime || "08:00 AM";
+    var closeLabel = state.settings.hubCloseTime || "05:00 PM";
+    var openMinutes = hubTimeMinutes(openLabel);
+    var closeMinutes = hubTimeMinutes(closeLabel);
+    if (openMinutes === null || closeMinutes === null || closeMinutes <= openMinutes) {
+      return {
+        open: false,
+        message: "Rental ordering is unavailable because the campus hub hours are not configured correctly."
+      };
+    }
+    var nowMinutes = philippinesMinutesNow();
+    if (nowMinutes < openMinutes || nowMinutes >= closeMinutes) {
+      return {
+        open: false,
+        message: "Rental ordering is closed. Orders are accepted from " + openLabel +
+          " to " + closeLabel + " Philippine Time. Please try again during hub hours."
+      };
+    }
+    return { open: true, message: "" };
+  }
+
+  function rentOrderBlock(startDate) {
+    var today = todayPhilippines();
+    if (startDate && startDate < today) {
+      return {
+        title: "Rental date has passed",
+        message: "Choose today (" + today + ") or a future date (tomorrow or later) using Philippine Time."
+      };
+    }
+    var gate = rentalOrderGate();
+    return gate.open ? null : { title: "Hub is closed", message: gate.message };
   }
 
   var state = {
@@ -18,7 +83,7 @@
       studentId: "",
       email: "",
       phone: "",
-      college: "Cebu Technological University",
+      college: CAMPUS_NAME,
       program: "Bachelor of Science in Information Technology"
     },
     inventory: [],
@@ -29,7 +94,9 @@
     settings: {
       overdueRate: 20,
       maxDuration: 14,
-      depositPercent: 30
+      depositPercent: 30,
+      hubOpenTime: "08:00 AM",
+      hubCloseTime: "05:00 PM"
     },
     adminData: {
       stationery: [],
@@ -41,7 +108,9 @@
       users: [],
       tickets: [],
       listings: [],
-      rentalProviderApplications: []
+      rentalProviderApplications: [],
+      campusVerifications: [],
+      campusVerificationOwner: false
     },
     helpTickets: [],
     usedListings: [],
@@ -112,6 +181,23 @@
     });
   }
 
+  function readFileAsDataUrl(file) {
+    return new Promise(function (resolve, reject) {
+      var reader = new FileReader();
+      reader.onload = function () {
+        if (typeof reader.result !== "string") {
+          reject(new Error("The student ID image could not be read."));
+          return;
+        }
+        resolve(reader.result);
+      };
+      reader.onerror = function () {
+        reject(new Error("The student ID image could not be read."));
+      };
+      reader.readAsDataURL(file);
+    });
+  }
+
   function applyUser(user) {
     if (!state.user) state.user = {};
     state.user.id = user.id || "";
@@ -119,7 +205,7 @@
     state.user.studentId = user.student_id || "";
     state.user.email = user.email || "";
     state.user.phone = user.phone || "";
-    state.user.college = user.school || "Cebu Technological University";
+    state.user.college = CAMPUS_NAME;
     state.user.program = user.program || "Bachelor of Science in Information Technology";
     state.user.isOwner = Boolean(user.isOwner);
     state.user.linkedUserId = user.linkedUserId ? Number(user.linkedUserId) : 0;
@@ -181,9 +267,15 @@
       refreshButton.disabled = true;
       refreshButton.innerHTML = "<span class='loading-spinner' aria-hidden='true'></span> Loading...";
     }
-    return Promise.all([apiRequest("users"), apiRequest("admin-users")]).then(function (results) {
+    return Promise.all([
+      apiRequest("users"),
+      apiRequest("admin-users"),
+      apiRequest("campus-verifications")
+    ]).then(function (results) {
       state.adminData.customers = results[0].users || [];
       state.adminData.users = results[1].users || [];
+      state.adminData.campusVerifications = results[2].verifications || [];
+      state.adminData.campusVerificationOwner = results[2].isOwner === true;
       populateAdminTables();
     }).catch(function (error) {
       if (userBody) userBody.innerHTML = previousBody;
@@ -260,7 +352,7 @@
       summary = totalUnits + " active inventory units · " + availableUnits + " available";
     } else if (tabName === "overdue") {
       heading = "Overdue Rentals";
-      var today = todayLocal();
+      var today = todayPhilippines();
       var overdueRentals = state.myLoans.filter(function (rental) {
         return rental.status === "active" && rental.dueDate < today;
       });
@@ -476,7 +568,13 @@
     if ($("rentalProviderListingFields")) $("rentalProviderListingFields").classList.add("hidden");
     $("usedItemPrice").required = !rentListing;
     $("usedItemContactConsent").required = !rentListing;
+    $("usedItemContactPhone").required = !rentListing;
+    $("usedItemMeetupLocation").required = !rentListing;
     $("usedItemCondition").required = !rentListing;
+    if ($("usedItemContactPhone") && !$("usedItemContactPhone").value &&
+        state.user && state.user.phone) {
+      $("usedItemContactPhone").value = state.user.phone;
+    }
     $("usedItemRate").required = false;
     $("usedItemDeposit").required = false;
     $("usedItemStock").required = false;
@@ -793,7 +891,7 @@
     var totalDeposit = 0;
     for (var i = 0; i < activeLoans.length; i++) {
       totalDeposit += Number(activeLoans[i].deposit);
-      if (activeLoans[i].dueDate === todayLocal()) dueCount++;
+      if (activeLoans[i].dueDate === todayPhilippines()) dueCount++;
     }
     $("dashDueCount").textContent = dueCount;
     $("dashDepositHeld").textContent = "₱" + totalDeposit;
@@ -817,7 +915,7 @@
     renderRentalEligibilityWarning();
     var body = $("myRentalsBody");
     if (!body) return;
-    var today = todayLocal();
+    var today = todayPhilippines();
 
     var timelineWrap = $("rentalTimelineWrap");
     if (timelineWrap) {
@@ -895,11 +993,17 @@
       var statusLabel = isOverdue ? "⚠ OVERDUE" : ln.status === "returned"
         ? "Return successful" : ln.status;
       var statusTag = '<span class="tag ' + statusClass + '">' + escapeHtml(statusLabel) + '</span>';
-      var pickupInfo = ln.pickupTime ? '<br><small style="color:var(--text-muted);font-size:0.78rem;">⏰ ' + escapeHtml(ln.pickupTime) + '</small>' : '';
+      var pickupInfo = ln.pickupStation ? '<br><small style="color:var(--text-muted);font-size:0.78rem;">📍 Pickup: ' + escapeHtml(ln.pickupStation) + '</small>' : '';
+      if (ln.pickupTime) {
+        pickupInfo += '<br><small style="color:var(--text-muted);font-size:0.78rem;">⏰ ' + escapeHtml(ln.pickupTime) + '</small>';
+      }
       if (ln.pickedUpAt) {
         pickupInfo += '<br><small style="color:var(--success);font-size:0.75rem;">Dispatched: ' + escapeHtml(String(ln.pickedUpAt).slice(11, 16)) + '</small>';
       }
       var returnInfo = '<br><small style="color:var(--text-muted);font-size:0.78rem;">⌛ By ' + escapeHtml(ln.returnTime || "05:00 PM") + '</small>';
+      if (ln.returnStation) {
+        returnInfo += '<br><small style="color:var(--text-muted);font-size:0.78rem;">📍 Return: ' + escapeHtml(ln.returnStation) + '</small>';
+      }
       html += "<tr>" +
         "<td>" + escapeHtml(ln.itemName) + "</td>" +
         "<td><strong>LN-" + ln.id + "</strong></td>" +
@@ -947,26 +1051,30 @@
       if (application && application.status === "approved" && application.userRole === "admin") {
         guideWrap.innerHTML =
           '<div class="provider-accepted-box">' +
-            '<div class="provider-accepted-badge">✅ Application Accepted — Approved Rental Provider &amp; Admin</div>' +
-            '<p style="margin:0;font-size:0.85rem;color:#166534;">Your application is accepted and you now have Admin access for your own items!</p>' +
+            '<div class="provider-accepted-badge">✅ Rental Provider Application Approved</div>' +
+            '<h4>Welcome to Paldo: Stationery Rental System!</h4>' +
+            '<p>You are now officially registered as a Rental Provider, with administrator access to manage your own rental items.</p>' +
             '<div class="provider-admin-guide">' +
-              '<strong>📘 Guide: How to Rent Out Items as an Admin</strong>' +
+              '<strong>Admin Portal Access Instructions:</strong>' +
               '<ol>' +
-                '<li><strong>Where to Log In as Admin:</strong> Log out to the main landing page, click the blue <strong>₱ logo</strong> in the top-left navbar, and log in using the <strong>same email / Student ID and password</strong> as your user account.</li>' +
-                '<li><strong>Add Your Items:</strong> Go to <strong>Inventory &amp; Items</strong> → <strong>Add Item</strong> (only you &amp; the system owner can edit/delete your items).</li>' +
-                '<li><strong>Approve / Reject Requests:</strong> Go to <strong>Admin → Rental Requests</strong> to approve or reject requests for your items.</li>' +
-                '<li><strong>Verify Payment &amp; Release:</strong> Record fee &amp; deposit in <strong>Payment Mgmt</strong>, then click <strong>Verify &amp; mark picked up</strong>.</li>' +
-                '<li><strong>Track Returns, Overdue &amp; Damage:</strong> Monitor <strong>Overdue Mgmt</strong> and <strong>Damage &amp; Loss</strong>, and click <strong>Mark returned</strong> when done.</li>' +
+                '<li>Log out of your student account.</li>' +
+                '<li>On the login screen, select the Paldo logo to open the Admin Portal login.</li>' +
+                '<li>Log in with the same School ID and password assigned to your account.</li>' +
+                '<li>Use the portal to manage your own rental items and requests.</li>' +
               '</ol>' +
+              '<strong>IMPORTANT: Account Confidentiality and Security Notice</strong>' +
+              '<p>Your credentials and Admin Portal access are confidential. You are the only person authorized to use this account. Never share your password or allow anyone else to use your account.</p>' +
+              '<p>Sharing credentials or unauthorized use may result in account suspension and permanent revocation of administrator privileges.</p>' +
             '</div>' +
           '</div>';
       } else if (application && application.status === "approved") {
         guideWrap.innerHTML =
           '<div class="provider-accepted-box"><div class="provider-accepted-badge">✅ Rental Provider Application Approved</div>' +
-          '<p style="margin:0;font-size:0.85rem;color:#166534;">Your application is approved. Waiting for administrator role activation.</p></div>';
+          '<p>Your application is approved, but administrator access is not active on your account yet. Refresh this page or contact the system owner. Do not use another person’s credentials.</p></div>';
       } else if (application && application.status === "pending") {
         guideWrap.innerHTML =
-          '<div class="provider-status-pill pending"><strong>⏳ Rental Provider Application: Pending Review</strong><br>Your application is awaiting administrator review.</div>';
+          '<div class="provider-status-pill pending"><strong>⏳ Rental Provider Application: Pending Review</strong>' +
+          '<p>Thanks for applying. Your application is awaiting administrator review. You are not officially approved yet, and Admin Portal access is not available until approval.</p></div>';
       } else if (application && application.status === "rejected") {
         guideWrap.innerHTML =
           '<div class="provider-status-pill rejected"><strong>❌ Rental Provider Application: Rejected</strong>' +
@@ -1006,9 +1114,11 @@
         ? '<article class="notification-entry"><strong>Rental provider application: ' +
           escapeHtml(application.status) + '</strong>' +
           (application.status === "approved"
-            ? '<p>You are approved to submit items for rent. This does not grant administrator access.</p>'
+            ? application.userRole === "admin"
+              ? '<p>You are approved as a rental provider. Admin access is enabled for managing your own rental items; see the access instructions above.</p>'
+              : '<p>Your application is approved. Administrator access is not active yet; contact the system owner if it does not appear after refreshing.</p>'
             : application.status === "pending"
-              ? '<p>Your application is awaiting administrator review.</p>'
+              ? '<p>Your application is awaiting administrator review. Portal access is available only after approval.</p>'
               : '<p>Your application was not approved. Review the note below and update your application.</p>') +
           (application.reviewNote ? '<p><strong>Review note:</strong> ' +
             escapeHtml(application.reviewNote) + '</p>' : '') + '</article>'
@@ -1050,12 +1160,17 @@
             ? (isSale ? "✅ Accepted · For sale" : "✅ Accepted · Available in rentals")
             : listing.status;
           var statusTagClass = listing.status === "approved" ? "tag-success" : listing.status === "rejected" ? "tag-danger" : "tag-neutral";
+          var meetupInfo = isSale && listing.meetupLocation
+            ? '<p><strong>📍 Meetup station:</strong> ' + escapeHtml(listing.meetupLocation) +
+              (listing.meetupDate ? ' · 📅 ' + escapeHtml(listing.meetupDate) : '') +
+              (listing.meetupTime ? ' · ⏰ ' + escapeHtml(listing.meetupTime) : '') + '</p>'
+            : '';
           return '<article class="admin-card"><strong>' + escapeHtml(listing.title) + '</strong> ' +
             '<span class="tag ' + statusTagClass + '">' + escapeHtml(statusLabel) + '</span><p>' +
             escapeHtml(listing.description) + '</p><p>' + priceDetails + ' · ' +
             escapeHtml(listing.condition) + ' · ' + escapeHtml(listing.seller) +
             (listing.status === "approved" ? ' (' + escapeHtml(listing.studentId) + ')' : '') +
-            '</p>' + (listing.adminNote ? '<p><strong>Admin note:</strong> ' +
+            '</p>' + meetupInfo + (listing.adminNote ? '<p><strong>Admin note:</strong> ' +
               escapeHtml(listing.adminNote) + '</p>' : '') + contact + markSold + '</article>';
         }).join("")
         : '<p class="empty-state">You have no item listings yet.</p>';
@@ -1063,6 +1178,32 @@
   }
 
   function renderAdminHelp() {
+    var campusVerifications = $("adminCampusVerifications");
+    if (campusVerifications) {
+      var verificationRows = state.adminData.campusVerifications || [];
+      campusVerifications.innerHTML = !state.adminData.campusVerificationOwner
+        ? '<p class="empty-state">Only the system owner can review campus ID images.</p>'
+        : verificationRows.length
+          ? verificationRows.map(function (verification) {
+            return '<article class="admin-card">' +
+              '<strong>' + escapeHtml(verification.name) + '</strong> ' +
+              '<span class="tag tag-warning">Pending verification</span>' +
+              '<p>School ID: ' + escapeHtml(verification.studentId) +
+              ' · ' + escapeHtml(verification.email) +
+              ' · ' + escapeHtml(verification.phone) +
+              '<br>' + escapeHtml(verification.program) +
+              '<br>Submitted: ' + escapeHtml(verification.createdAt) + '</p>' +
+              '<p><a href="' + escapeHtml(verification.photoUrl) +
+              '" target="_blank" rel="noopener">View student ID image</a></p>' +
+              '<button type="button" class="btn btn-primary btn-xs" data-review-campus-verification="' +
+              escapeHtml(verification.userId) + '" data-verification-decision="approved">Verify &amp; allow login</button> ' +
+              '<button type="button" class="btn btn-danger btn-xs" data-review-campus-verification="' +
+              escapeHtml(verification.userId) + '" data-verification-decision="rejected">Reject</button>' +
+              '</article>';
+          }).join("")
+          : '<p class="empty-state">No student IDs are waiting for verification.</p>';
+    }
+
     var providerApplications = $("adminRentalProviderApplications");
     if (providerApplications) {
       providerApplications.innerHTML = state.adminData.rentalProviderApplications.length
@@ -1136,6 +1277,11 @@
             '<button type="button" class="btn btn-danger btn-xs" data-remove-listing="' +
             escapeHtml(listing.id) + '">Remove</button>';
           var isSale = listing.listingType === "sale";
+          var sellerPhone = String(listing.sellerPhone || "").trim();
+          var sellerPhoneForLink = sellerPhone.replace(/[^\d+]/g, "");
+          var sellerPhoneContact = sellerPhoneForLink
+            ? '<a href="tel:' + escapeHtml(sellerPhoneForLink) + '">' + escapeHtml(sellerPhone) + '</a>'
+            : "Phone unavailable";
           var listingSummary = isSale
             ? '₱' + Number(listing.askingPrice).toFixed(2) + ' · For sale'
             : '₱' + Number(listing.dailyRate).toFixed(2) + '/day · ₱' +
@@ -1143,7 +1289,8 @@
               escapeHtml(listing.total) + ' units · For rent (' + escapeHtml(listing.category) + ')';
           return '<article class="admin-card"><strong>#' + escapeHtml(listing.id) + ' · ' +
             escapeHtml(listing.title) + '</strong><p>' + escapeHtml(listing.seller) + ' (' +
-            escapeHtml(listing.studentId) + ', ' + escapeHtml(listing.sellerEmail) + ')</p><p>' +
+            escapeHtml(listing.studentId) + ', ' + escapeHtml(listing.sellerEmail) + ')<br><strong>Phone:</strong> ' +
+            sellerPhoneContact + '</p><p>' +
             escapeHtml(listing.description) + '</p><p>' + listingSummary + ' · ' + escapeHtml(listing.condition) +
             ' · ' + escapeHtml(listing.date) + '</p>' +
             (listing.meetupLocation ? '<p><strong>📍 Meetup location:</strong> ' + escapeHtml(listing.meetupLocation) + '</p>' : '') +
@@ -1165,6 +1312,7 @@
     if (!rental) return;
     $("mrRentalId").value = rental.id;
     $("mrItemStudent").value = "LN-" + rental.id + ": " + (rental.itemName || "Item") + " (" + (rental.student || state.user.name || "Student") + ")";
+    $("mrReturnStation").value = "";
     $("mrCondition").value = "Good";
     $("mrNotes").value = "";
     showModal("returnModal");
@@ -1179,7 +1327,7 @@
     $("toRentalId").value = rental.id;
     $("toItemStudent").value = "LN-" + rental.id + ": " + (rental.itemName || "Item") + " (" + (rental.student || state.user.name || "Student") + ")";
     if ($("toPickupTime")) $("toPickupTime").value = rental.pickupTime || "10:00 AM – 12:00 PM";
-    if ($("toDueDate")) $("toDueDate").value = rental.dueDate || todayLocal();
+    if ($("toDueDate")) $("toDueDate").value = rental.dueDate || todayPhilippines();
     if ($("toReturnTime")) $("toReturnTime").value = rental.returnTime || (state.settings.hubCloseTime || "05:00 PM");
     showModal("timeOverrideModal");
   }
@@ -1214,11 +1362,13 @@
     if (state.loggedIn) {
       $("rentName").value = state.user.name;
       $("rentSid").value = state.user.studentId;
+      $("rentPhone").value = state.user.phone || "";
     }
+    $("rentPickupStation").value = "";
     $("rentDays").value = "1";
     $("rentDays").max = String(state.settings.maxDuration);
-    $("rentStartDate").min = todayLocal();
-    $("rentStartDate").value = todayLocal();
+    $("rentStartDate").min = todayPhilippines();
+    $("rentStartDate").value = todayPhilippines();
 
     updateRentCost(item);
     checkDurationLimit();
@@ -1248,7 +1398,33 @@
     }
   }
 
+  function blockRentForm(title, message) {
+    var status = $("rentAvailability");
+    var warnBox = $("rentDurationWarning");
+    var submitButton = $("btnSubmitRent") || document.querySelector("#rentForm button[type='submit']");
+    if (status) status.textContent = message;
+    if (warnBox) {
+      warnBox.className = "duration-warning warn-red";
+      warnBox.innerHTML = "<span><strong>" + escapeHtml(title) + ":</strong> " + escapeHtml(message) + "</span>";
+    }
+    if (submitButton) {
+      submitButton.disabled = true;
+      submitButton.classList.add("btn-disabled");
+      submitButton.setAttribute("aria-disabled", "true");
+      submitButton.title = message;
+    }
+  }
+
   function handleRentSubmitAttempt(e) {
+    var startDateInput = $("rentStartDate");
+    var block = rentOrderBlock(startDateInput ? startDateInput.value : "");
+    if (block) {
+      if (e) { e.preventDefault(); e.stopPropagation(); }
+      blockRentForm(block.title, block.message);
+      showToast(block.message, "error");
+      return false;
+    }
+
     var daysInput = $("rentDays");
     var days = parseInt(daysInput ? daysInput.value : "1", 10);
     var maxDays = Number(state.settings.maxDuration) || 14;
@@ -1264,7 +1440,7 @@
     if (days > maxDays) {
       if (e) { e.preventDefault(); e.stopPropagation(); }
       showToast("[!] Rental Limit: Maximum is " + maxDays + " day(s). You entered " + days + " days. Please reduce to " + maxDays + " or fewer.", "error");
-      flashDurationWarning("Campus rental limit is " + maxDays + " day(s). You entered " + days + " days. Please reduce your duration to " + maxDays + " or fewer days to proceed.");
+      flashDurationWarning("Daanbantayan Campus rental limit is " + maxDays + " day(s). You entered " + days + " days. Please reduce your duration to " + maxDays + " or fewer days to proceed.");
       if (daysInput) daysInput.focus();
       return false;
     }
@@ -1316,7 +1492,7 @@
     if (days === maxDays) {
       if (warnBox) {
         warnBox.className = "duration-warning warn-amber";
-        warnBox.innerHTML = "<span>\xE2\x9A\xA0\xEF\xB8\x8F <strong>At Maximum Duration (" + days + " days):</strong> This is the campus rental limit. Equipment must be returned before <strong>05:00 PM</strong> on the due date.</span>";
+        warnBox.innerHTML = "<span>\xE2\x9A\xA0\xEF\xB8\x8F <strong>At Maximum Duration (" + days + " days):</strong> This is the Daanbantayan Campus rental limit. Equipment must be returned before <strong>05:00 PM</strong> on the due date.</span>";
       }
       unlockBtn();
       return true;
@@ -1335,7 +1511,7 @@
     var fee = days * item.dailyRate;
     var deposit = Math.round(fee * state.settings.depositPercent) / 100;
     var total = fee + deposit;
-    var startDateVal = $("rentStartDate").value || todayLocal();
+    var startDateVal = $("rentStartDate").value || todayPhilippines();
     var dueDateVal = "";
     if (startDateVal) {
       var d = new Date(startDateVal);
@@ -1351,7 +1527,7 @@
       '<div class="cost-row"><span>Refundable Security Deposit (' + state.settings.depositPercent + '%)</span><span>₱' + deposit.toFixed(2) + '</span></div>' +
       '<div class="cost-row total"><span>Estimated Total</span><span>₱' + total.toFixed(2) + '</span></div>' +
       '<p class="pickup-note">⚠ Good, Fair, or Excellent returns qualify for a full deposit refund. For damaged/lost items, staff reviews documented repair or replacement cost; no charge is automatic. Maximum rental duration: ' +
-      Number(state.settings.maxDuration) + ' day(s). Pick up and return at CTU Student Academic Hub.</p>';
+      Number(state.settings.maxDuration) + ' day(s). Rentals are served at CTU Daanbantayan Campus, Agujo, Daanbantayan, Cebu.</p>';
   }
 
   function updateRentAvailability() {
@@ -1364,6 +1540,11 @@
     var days = parseInt(daysInput ? daysInput.value : "1", 10);
     var maxDays = Number(state.settings.maxDuration) || 30;
     var checkId = ++state.availabilityCheckId;
+    var gateBlock = rentOrderBlock(startDate);
+    if (gateBlock) {
+      blockRentForm(gateBlock.title, gateBlock.message);
+      return;
+    }
     var validDuration = checkDurationLimit();
     if (!validDuration) {
       if (days > maxDays) {
@@ -1374,6 +1555,7 @@
       if (submitButton) {
         submitButton.classList.add("btn-disabled");
         submitButton.setAttribute("aria-disabled", "true");
+        submitButton.disabled = true;
       }
       return;
     }
@@ -1390,6 +1572,11 @@
       "&startDate=" + encodeURIComponent(startDate) + "&days=" + encodeURIComponent(days))
       .then(function (data) {
         if (checkId !== state.availabilityCheckId) return;
+        var currentBlock = rentOrderBlock(startDate);
+        if (currentBlock) {
+          blockRentForm(currentBlock.title, currentBlock.message);
+          return;
+        }
         status.textContent = data.isAvailable
           ? data.available + " unit(s) are available for the selected dates. The administrator will confirm availability."
           : "This item is unavailable for the selected dates. Choose another date or item.";
@@ -1530,7 +1717,7 @@
 
     var rBody = $("admRentalsBody");
     if (rBody) {
-      var today2 = todayLocal();
+      var today2 = todayPhilippines();
       var adminOverdue = state.myLoans.filter(function(r) {
         return r.status === "active" && r.dueDate && r.dueDate < today2;
       });
@@ -1580,15 +1767,26 @@
           actionButtons += " <button type='button' class='btn btn-outline btn-xs' data-adjust-time='" +
             escapeHtml(rq.id) + "' title='Adjust pickup/return time'>⏱ Time</button>";
         }
-        var admPickup = rq.pickupTime ? '<br><small style="color:var(--text-muted);font-size:0.75rem;">⏰ ' + escapeHtml(rq.pickupTime) + '</small>' : '';
+        var admPickup = rq.pickupStation ? '<br><small style="color:var(--text-muted);font-size:0.75rem;">📍 Pickup: ' + escapeHtml(rq.pickupStation) + '</small>' : '';
+        if (rq.pickupTime) {
+          admPickup += '<br><small style="color:var(--text-muted);font-size:0.75rem;">⏰ ' + escapeHtml(rq.pickupTime) + '</small>';
+        }
         if (rq.pickedUpAt) {
           admPickup += '<br><small style="color:var(--success);font-size:0.75rem;">Dispatched: ' + escapeHtml(String(rq.pickedUpAt).slice(11, 16)) + '</small>';
         }
         var admReturn = '<br><small style="color:var(--text-muted);font-size:0.75rem;">⌛ By ' + escapeHtml(rq.returnTime || "05:00 PM") + '</small>';
+        if (rq.returnStation) {
+          admReturn += '<br><small style="color:var(--text-muted);font-size:0.75rem;">📍 Return: ' + escapeHtml(rq.returnStation) + '</small>';
+        }
+        var studentPhone = String(rq.studentPhone || "").trim();
+        var phoneForLink = studentPhone.replace(/[^\d+]/g, "");
+        var phoneInfo = phoneForLink
+          ? '<br><a href="tel:' + escapeHtml(phoneForLink) + '">' + escapeHtml(studentPhone) + '</a>'
+          : '<br><small>Phone unavailable</small>';
         rHtml += "<tr>" +
           "<td>LN-" + rq.id + "</td>" +
           "<td>" + escapeHtml(rq.student || state.user.name) + "<br><small>" +
-            escapeHtml(rq.studentId || "") + "</small></td>" +
+            escapeHtml(rq.studentId || "") + "</small>" + phoneInfo + "</td>" +
           "<td>" + escapeHtml(rq.itemName) + "</td>" +
           "<td>" + escapeHtml(rq.startDate) + admPickup + " –<br>" + escapeHtml(rq.dueDate) + admReturn + " (" + days + "d)</td>" +
           "<td>₱" + fee.toFixed(2) + "</td>" +
@@ -1796,7 +1994,7 @@
       return rental.status === "pending";
     });
     var dueToday = active.filter(function (rental) {
-      return rental.dueDate === todayLocal();
+      return rental.dueDate === todayPhilippines();
     });
     $("adminTotalRentals").textContent = state.myLoans.length;
     $("adminActiveRentals").textContent = active.length;
@@ -2093,7 +2291,7 @@
         var meetupDatePrompt = "";
         var meetupTimePrompt = "";
         if (listingDecision === "approved") {
-          var mInput = window.prompt("Optional manual meetup location for pickup (leave blank to keep student's location):");
+          var mInput = window.prompt("Optional campus meetup station: CODETECH office, SSG office, Kalambuan Gymnatorium, University Library, Tmf Office, Smart Room, Student Lounge, Canteen, ROTC building, Education building, COTE building, or Administration Building. Leave blank to keep the student's station:");
           if (mInput === null) return;
           meetupPrompt = mInput.trim();
           var mdInput = window.prompt("Optional pickup date YYYY-MM-DD (leave blank to keep student's date):");
@@ -2161,6 +2359,35 @@
         }).then(function () {
           showToast("Rental provider application deleted.", "success");
           return loadAdminOperations();
+        }).catch(showRequestError);
+        return;
+      }
+
+      if (t.matches("[data-review-campus-verification]")) {
+        var verificationUserId = t.getAttribute("data-review-campus-verification");
+        var verificationDecision = t.getAttribute("data-verification-decision");
+        var verificationNote = verificationDecision === "rejected"
+          ? window.prompt("Reason for not approving this student ID:")
+          : "";
+        if (verificationNote === null) return;
+        if (verificationDecision === "rejected" && !verificationNote.trim()) {
+          showToast("Enter a reason so the student knows what to do next.", "error");
+          return;
+        }
+        if (verificationDecision === "approved" &&
+            !window.confirm("Confirm that this ID verifies enrollment at CTU Daanbantayan Campus and allow the student to log in?")) return;
+        apiRequest("campus-verification-review", {
+          method: "PATCH",
+          body: {
+            userId: verificationUserId,
+            decision: verificationDecision,
+            note: verificationNote.trim()
+          }
+        }).then(function () {
+          showToast(verificationDecision === "approved"
+            ? "Campus ID verified. The student can now log in."
+            : "Campus ID was not approved. The student will see the review note when attempting to log in.", "success");
+          return loadAdminUsers();
         }).catch(showRequestError);
         return;
       }
@@ -2915,6 +3142,9 @@
     if ($("loginForm")) {
       $("loginForm").addEventListener("submit", function (e) {
         e.preventDefault();
+        var verificationNotice = $("loginVerificationNotice");
+        verificationNotice.textContent = "";
+        verificationNotice.classList.add("hidden");
         apiRequest("login", {
           method: "POST",
           body: {
@@ -2934,7 +3164,13 @@
           loginUser(data.user);
           Promise.all([loadRentals(), loadSettings()]).catch(showRequestError);
           showToast("Welcome back, " + data.user.name + "!", "success");
-        }).catch(showRequestError);
+        }).catch(function (error) {
+          if (/campus ID verification|pending CTU Daanbantayan/i.test(error.message)) {
+            verificationNotice.textContent = error.message;
+            verificationNotice.classList.remove("hidden");
+          }
+          showRequestError(error);
+        });
       });
     }
 
@@ -3019,23 +3255,43 @@
           showToast("Passwords do not match.", "error");
           return;
         }
-        apiRequest("register", {
-          method: "POST",
-          body: {
-            name: $("regName").value.trim(),
-            studentId: $("regSid").value.trim(),
-            email: $("regEmail").value.trim(),
-            phone: $("regPhone").value.trim(),
-            school: "Cebu Technological University - Daanbantayan Campus",
-            program: $("regProgram").value.trim(),
-            password: $("regPass").value
-          }
+        var campusIdPhoto = $("regCampusIdPhoto").files[0];
+        if (!campusIdPhoto || !["image/jpeg", "image/png", "image/webp"].includes(campusIdPhoto.type) ||
+            campusIdPhoto.size > 4 * 1024 * 1024) {
+          showToast("Choose a JPEG, PNG, or WebP student ID image no larger than 4 MB.", "error");
+          return;
+        }
+        var submitButton = $("registerForm").querySelector('[type="submit"]');
+        submitButton.disabled = true;
+        submitButton.textContent = "Submitting...";
+        readFileAsDataUrl(campusIdPhoto).then(function (photoData) {
+          return apiRequest("register", {
+            method: "POST",
+            body: {
+              name: $("regName").value.trim(),
+              studentId: $("regSid").value.trim(),
+              email: $("regEmail").value.trim(),
+              phone: $("regPhone").value.trim(),
+              school: CAMPUS_NAME,
+              program: $("regProgram").value.trim(),
+              password: $("regPass").value,
+              campusConfirmed: $("regCampusConfirmed").checked,
+              campusIdPhoto: photoData
+            }
+          });
         }).then(function (data) {
           hideModal("registerModal");
-          loginUser(data.user);
-          Promise.all([loadRentals(), loadSettings()]).catch(showRequestError);
-          showToast("Account created successfully.", "success");
-        }).catch(showRequestError);
+          showModal("loginModal");
+          $("loginEmail").value = $("regSid").value.trim();
+          $("loginPass").value = "";
+          var verificationNotice = $("loginVerificationNotice");
+          verificationNotice.textContent = data.message;
+          verificationNotice.classList.remove("hidden");
+          showToast(data.message, "success");
+        }).catch(showRequestError).then(function () {
+          submitButton.disabled = false;
+          submitButton.textContent = "Create Student Account ➔";
+        });
       });
     }
 
@@ -3048,7 +3304,7 @@
             name: $("profileName").value.trim(),
             email: $("profileEmail").value.trim(),
             phone: $("profilePhone").value.trim(),
-            school: $("profileSchool").value.trim(),
+            school: CAMPUS_NAME,
             program: $("profileProgram").value.trim(),
             password: $("profilePassword").value
           }
@@ -3118,6 +3374,8 @@
           body: {
             itemId: item.id,
             startDate: $("rentStartDate").value,
+            contactPhone: $("rentPhone").value.trim(),
+            pickupStation: $("rentPickupStation").value,
             pickupTime: pickupTimeVal,
             returnTime: "05:00 PM",
             days: days,
@@ -3326,6 +3584,7 @@
           method: "PATCH",
           body: {
             id: id,
+            returnStation: $("mrReturnStation").value,
             condition: condition,
             notes: notes
           }
@@ -3549,7 +3808,7 @@
               }
             }).then(function () {
               $("providerStudentIdPhoto").value = "";
-              showToast("Rental provider application submitted for review.", "success");
+              showToast("Application submitted. Admin Portal access is available only after approval.", "success");
               return loadHelpCenter();
             }).catch(showRequestError);
           };
@@ -3580,6 +3839,8 @@
               ? $("usedItemMeetupDate").value : "",
             meetupTime: listingType === "sale" && $("usedItemMeetupTime")
               ? $("usedItemMeetupTime").value : "",
+            contactPhone: listingType === "sale" && $("usedItemContactPhone")
+              ? $("usedItemContactPhone").value.trim() : "",
             contactConsent: listingType === "sale" && $("usedItemContactConsent").checked
           }
         }).then(function () {

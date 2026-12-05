@@ -2,7 +2,7 @@
 
 define('GMAIL_USER',         (string)(getenv('PALDO_GMAIL_USER') ?: ''));
 define('GMAIL_APP_PASSWORD', (string)(getenv('PALDO_GMAIL_APP_PASSWORD') ?: ''));
-define('MAIL_FROM_NAME',     'Paldo Rental System (CTU)');
+define('MAIL_FROM_NAME',     'Paldo Rental System (CTU Daanbantayan Campus)');
 
 function send_gmail(string $to, string $toName, string $subject, string $htmlBody): bool {
     $user     = GMAIL_USER;
@@ -129,7 +129,7 @@ function build_email_html(string $studentName, string $subject, string $messageB
   <div style="max-width:580px;margin:30px auto;background:#fff;border-radius:8px;overflow:hidden;border:1px solid #ddd;">
     <div style="background:#111;padding:24px 32px;">
       <h1 style="margin:0;color:#fff;font-size:1.4rem;">₱aldo Rental System</h1>
-      <p style="margin:4px 0 0;color:#ccc;font-size:0.85rem;">CTU Student Academic Hub</p>
+      <p style="margin:4px 0 0;color:#ccc;font-size:0.85rem;">CTU Daanbantayan Campus · Agujo, Daanbantayan, Cebu</p>
     </div>
     <div style="padding:28px 32px;">
       <h2 style="color:#111;font-size:1.1rem;margin:0 0 12px;">$subject</h2>
@@ -137,7 +137,7 @@ function build_email_html(string $studentName, string $subject, string $messageB
       <div style="background:#fff0f0;border-left:4px solid #991b1b;padding:14px 18px;border-radius:4px;margin:16px 0;">
         <p style="margin:0;color:#991b1b;font-weight:bold;">⚠ $messageBody</p>
       </div>
-      <p style="color:#555;font-size:0.9rem;margin-top:16px;">Please return the item to the CTU Student Academic Hub as soon as possible. Contact rental staff if you have any questions.</p>
+      <p style="color:#555;font-size:0.9rem;margin-top:16px;">Please return the item to the designated rental location at CTU Daanbantayan Campus. Contact campus rental staff if you have any questions.</p>
     </div>
     <div style="background:#f4f4f4;padding:16px 32px;border-top:1px solid #eee;">
       <p style="margin:0;color:#888;font-size:0.8rem;">This is an automated message from the ₱aldo Rental Management System. Do not reply to this email.</p>
