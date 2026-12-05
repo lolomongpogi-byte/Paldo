@@ -72,4 +72,9 @@ if [ "$attempt" -ge 30 ]; then
   exit 1
 fi
 
+php /var/www/html/migrate.php || { echo "Database migration failed." >&2; exit 1; }
+
+a2dismod mpm_event mpm_worker >/dev/null 2>&1 || true
+a2enmod mpm_prefork >/dev/null 2>&1 || true
+
 exec apache2-foreground

@@ -8,6 +8,11 @@ CREATE TABLE IF NOT EXISTS users (
   program VARCHAR(190) NOT NULL,
   password_hash VARCHAR(255) NOT NULL,
   role ENUM('student', 'admin') NOT NULL DEFAULT 'student',
+  verification_status ENUM('pending', 'approved', 'rejected') NOT NULL DEFAULT 'approved',
+  verification_photo VARCHAR(100) NOT NULL DEFAULT '',
+  verification_note VARCHAR(500) NULL,
+  verified_by BIGINT UNSIGNED NULL DEFAULT NULL,
+  verified_at TIMESTAMP NULL DEFAULT NULL,
   created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
 ) ENGINE=InnoDB;
 
@@ -355,6 +360,7 @@ SELECT
   20, 150, 6, 'Good'
 WHERE NOT EXISTS (SELECT 1 FROM inventory WHERE name = 'Laboratory Gown & Safety Goggles Set');
 
+<<<<<<< HEAD
 ALTER TABLE rentals MODIFY COLUMN status ENUM('pending','approved','active','returned','rejected') NOT NULL DEFAULT 'pending';
 ALTER TABLE rentals ADD COLUMN pickup_time VARCHAR(30) NOT NULL DEFAULT '09:00 AM';
 ALTER TABLE rentals ADD COLUMN return_time VARCHAR(30) NOT NULL DEFAULT '05:00 PM';
@@ -383,6 +389,8 @@ ALTER TABLE used_item_listings ADD COLUMN deposit DECIMAL(10,2) UNSIGNED NULL;
 ALTER TABLE used_item_listings ADD COLUMN stock_total INT UNSIGNED NULL;
 ALTER TABLE used_item_listings ADD COLUMN category ENUM('microcontroller', 'prototyping', 'iot', 'cables', 'stationery') NULL;
 ALTER TABLE users MODIFY COLUMN role ENUM('student', 'admin') NOT NULL DEFAULT 'student';
+=======
+>>>>>>> 9bd4f4dc5f274e542eaa44a6fbba90e97ee1c9b1
 UPDATE users SET role = 'admin' WHERE LOWER(email) = 'rohrerz090844339@gmail.com';
 INSERT IGNORE INTO admin_users (username, full_name, email, password_hash)
 SELECT student_id, full_name, email, password_hash

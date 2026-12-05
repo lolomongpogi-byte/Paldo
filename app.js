@@ -213,7 +213,7 @@
 
   function loadInventory() {
     var requestedAsAdmin = Boolean(state.adminMode);
-    return apiRequest(requestedAsAdmin ? "inventory?scope=admin" : "inventory").then(function (data) {
+    return apiRequest(requestedAsAdmin ? "inventory&scope=admin" : "inventory").then(function (data) {
       if (Boolean(state.adminMode) !== requestedAsAdmin) return;
       state.inventory = data.items || [];
       var availableCount = 0;
@@ -267,6 +267,7 @@
       refreshButton.disabled = true;
       refreshButton.innerHTML = "<span class='loading-spinner' aria-hidden='true'></span> Loading...";
     }
+<<<<<<< HEAD
     return Promise.all([
       apiRequest("users"),
       apiRequest("admin-users"),
@@ -276,6 +277,13 @@
       state.adminData.users = results[1].users || [];
       state.adminData.campusVerifications = results[2].verifications || [];
       state.adminData.campusVerificationOwner = results[2].isOwner === true;
+=======
+    return Promise.all([apiRequest("users"), apiRequest("admin-users"), apiRequest("student-verifications")]).then(function (results) {
+      state.adminData.customers = results[0].users || [];
+      state.adminData.users = results[1].users || [];
+      state.adminData.verifications = results[2].verifications || [];
+      renderStudentVerifications();
+>>>>>>> 9bd4f4dc5f274e542eaa44a6fbba90e97ee1c9b1
       populateAdminTables();
     }).catch(function (error) {
       if (userBody) userBody.innerHTML = previousBody;
@@ -1000,10 +1008,15 @@
       if (ln.pickedUpAt) {
         pickupInfo += '<br><small style="color:var(--success);font-size:0.75rem;">Dispatched: ' + escapeHtml(String(ln.pickedUpAt).slice(11, 16)) + '</small>';
       }
+      if (ln.pickupStation) pickupInfo += '<br><small style="color:var(--text-muted);font-size:0.78rem;">📍 ' + escapeHtml(ln.pickupStation) + '</small>';
       var returnInfo = '<br><small style="color:var(--text-muted);font-size:0.78rem;">⌛ By ' + escapeHtml(ln.returnTime || "05:00 PM") + '</small>';
+<<<<<<< HEAD
       if (ln.returnStation) {
         returnInfo += '<br><small style="color:var(--text-muted);font-size:0.78rem;">📍 Return: ' + escapeHtml(ln.returnStation) + '</small>';
       }
+=======
+      returnInfo += '<br><small style="color:var(--text-muted);font-size:0.78rem;">📍 ' + (ln.returnStation ? escapeHtml(ln.returnStation) : 'Return station set by admin') + '</small>';
+>>>>>>> 9bd4f4dc5f274e542eaa44a6fbba90e97ee1c9b1
       html += "<tr>" +
         "<td>" + escapeHtml(ln.itemName) + "</td>" +
         "<td><strong>LN-" + ln.id + "</strong></td>" +
@@ -1012,8 +1025,10 @@
         "<td>₱" + ln.dailyRate + "/day</td>" +
         "<td>₱" + ln.deposit + "</td>" +
         "<td>" + statusTag + "</td>" +
-        "<td>" + (ln.status === "active"
-          ? "<button type='button' class='btn btn-outline btn-xs' data-report-rental='" + escapeHtml(ln.id) + "'>Report issue</button>"
+        "<td>" + (ln.status === "approved"
+          ? "<button type='button' class='btn btn-primary btn-xs' data-rental-chat='" + escapeHtml(ln.id) + "'>Chat with admin</button>"
+          : ln.status === "active"
+          ? "<button type='button' class='btn btn-primary btn-xs' data-rental-chat='" + escapeHtml(ln.id) + "'>Chat with admin</button> <button type='button' class='btn btn-outline btn-xs' data-report-rental='" + escapeHtml(ln.id) + "'>Report issue</button>"
           : (ln.status === "rejected" || ln.status === "returned")
             ? "<button type='button' class='btn btn-primary btn-xs' data-confirm-rental='" + escapeHtml(ln.id) + "'>" +
               (ln.status === "returned" ? "Confirm return" : "Dismiss") + "</button>"
@@ -1304,6 +1319,55 @@
     }
   }
 
+  var rentalChatState = { id: null, timer: null };
+
+  function loadRentalChat() {
+    if (!rentalChatState.id) return Promise.resolve();
+    var requestedId = rentalChatState.id;
+    return apiRequest("rental-chat&id=" + encodeURIComponent(requestedId)).then(function (data) {
+      if (rentalChatState.id !== requestedId) return;
+      var viewer = state.adminMode ? "admin" : "student";
+      $("rentalChatTitle").textContent = "Chat · LN-" + requestedId + " · " + (data.itemName || "");
+      if (!data.open) {
+        $("rentalChatMessages").innerHTML = '<p class="empty-state">This chat is closed because the rental is no longer approved or active.</p>';
+        $("rentalChatForm").classList.add("hidden");
+        return;
+      }
+      $("rentalChatForm").classList.remove("hidden");
+      var box = $("rentalChatMessages");
+      if (!data.messages.length) {
+        box.innerHTML = '<p class="empty-state">No messages yet. Say hello.</p>';
+        return;
+      }
+      var wasAtBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 40 || box.scrollTop === 0;
+      box.innerHTML = data.messages.map(function (m) {
+        return '<div class="chat-bubble ' + (m.senderRole === viewer ? "me" : "other") + '">' +
+          '<div>' + escapeHtml(m.message) + '</div>' +
+          '<span class="chat-meta">' + escapeHtml(m.senderName) + ' · ' + escapeHtml(m.createdAt || "") + '</span></div>';
+      }).join("");
+      if (wasAtBottom) box.scrollTop = box.scrollHeight;
+    });
+  }
+
+  function openRentalChat(rentalId) {
+    rentalChatState.id = String(rentalId);
+    $("rentalChatMessages").innerHTML = "";
+    $("rentalChatInput").value = "";
+    showModal("rentalChatModal");
+    loadRentalChat().catch(showRequestError);
+    if (rentalChatState.timer) clearInterval(rentalChatState.timer);
+    rentalChatState.timer = setInterval(function () {
+      loadRentalChat().catch(function () {});
+    }, 4000);
+  }
+
+  function closeRentalChat() {
+    rentalChatState.id = null;
+    if (rentalChatState.timer) clearInterval(rentalChatState.timer);
+    rentalChatState.timer = null;
+    hideModal("rentalChatModal");
+  }
+
   function openMarkReturnModal(rentalId) {
     var rental = null;
     for (var i = 0; i < state.myLoans.length; i++) {
@@ -1314,6 +1378,7 @@
     $("mrItemStudent").value = "LN-" + rental.id + ": " + (rental.itemName || "Item") + " (" + (rental.student || state.user.name || "Student") + ")";
     $("mrReturnStation").value = "";
     $("mrCondition").value = "Good";
+    $("mrReturnStation").value = "";
     $("mrNotes").value = "";
     showModal("returnModal");
   }
@@ -1527,7 +1592,11 @@
       '<div class="cost-row"><span>Refundable Security Deposit (' + state.settings.depositPercent + '%)</span><span>₱' + deposit.toFixed(2) + '</span></div>' +
       '<div class="cost-row total"><span>Estimated Total</span><span>₱' + total.toFixed(2) + '</span></div>' +
       '<p class="pickup-note">⚠ Good, Fair, or Excellent returns qualify for a full deposit refund. For damaged/lost items, staff reviews documented repair or replacement cost; no charge is automatic. Maximum rental duration: ' +
+<<<<<<< HEAD
       Number(state.settings.maxDuration) + ' day(s). Rentals are served at CTU Daanbantayan Campus, Agujo, Daanbantayan, Cebu.</p>';
+=======
+      Number(state.settings.maxDuration) + ' day(s). Pick up at your chosen station; the admin sets the return station.</p>';
+>>>>>>> 9bd4f4dc5f274e542eaa44a6fbba90e97ee1c9b1
   }
 
   function updateRentAvailability() {
@@ -1690,6 +1759,23 @@
     $("rentalPaymentMethod").focus();
   }
 
+  function renderStudentVerifications() {
+    var box = $("adminStudentVerifications");
+    if (!box) return;
+    var list = (state.adminData && state.adminData.verifications) || [];
+    box.innerHTML = list.length ? list.map(function (v) {
+      var actions = v.status === "pending"
+        ? '<button type="button" class="btn btn-primary btn-xs" data-verify-student="' + escapeHtml(v.id) + '" data-verify-decision="approved">Approve</button> ' +
+          '<button type="button" class="btn btn-danger btn-xs" data-verify-student="' + escapeHtml(v.id) + '" data-verify-decision="rejected">Reject</button>'
+        : '<button type="button" class="btn btn-outline btn-xs" data-verify-student="' + escapeHtml(v.id) + '" data-verify-decision="approved">Approve anyway</button>';
+      return '<article class="admin-card"><strong>' + escapeHtml(v.name) + '</strong> <span class="tag tag-neutral">' +
+        escapeHtml(v.status) + '</span><p>' + escapeHtml(v.studentId) + ' · ' + escapeHtml(v.email) + ' · ' + escapeHtml(v.phone) +
+        '</p><p>' + escapeHtml(v.school) + ' · ' + escapeHtml(v.program) + '</p>' +
+        '<p><a href="api.php?action=student-verification-photo&id=' + encodeURIComponent(v.id) + '" target="_blank" rel="noopener">View ID photo</a></p>' +
+        (v.note ? '<p><strong>Note:</strong> ' + escapeHtml(v.note) + '</p>' : '') + actions + '</article>';
+    }).join("") : '<p class="empty-state">No sign-ups are waiting for verification.</p>';
+  }
+
   function populateAdminTables() {
     var iBody = $("admInventoryBody");
     if (iBody) {
@@ -1763,6 +1849,10 @@
           actionButtons = "<button type='button' class='btn btn-outline btn-xs' data-return-rental='" +
             escapeHtml(rq.id) + "'>Mark returned</button>";
         }
+        if (rq.status === "approved" || rq.status === "active") {
+          actionButtons += " <button type='button' class='btn btn-primary btn-xs' data-rental-chat='" +
+            escapeHtml(rq.id) + "'>Chat</button>";
+        }
         if (rq.status !== "returned" && rq.status !== "rejected") {
           actionButtons += " <button type='button' class='btn btn-outline btn-xs' data-adjust-time='" +
             escapeHtml(rq.id) + "' title='Adjust pickup/return time'>⏱ Time</button>";
@@ -1774,7 +1864,9 @@
         if (rq.pickedUpAt) {
           admPickup += '<br><small style="color:var(--success);font-size:0.75rem;">Dispatched: ' + escapeHtml(String(rq.pickedUpAt).slice(11, 16)) + '</small>';
         }
+        if (rq.pickupStation) admPickup += '<br><small style="color:var(--text-muted);font-size:0.75rem;">📍 ' + escapeHtml(rq.pickupStation) + '</small>';
         var admReturn = '<br><small style="color:var(--text-muted);font-size:0.75rem;">⌛ By ' + escapeHtml(rq.returnTime || "05:00 PM") + '</small>';
+<<<<<<< HEAD
         if (rq.returnStation) {
           admReturn += '<br><small style="color:var(--text-muted);font-size:0.75rem;">📍 Return: ' + escapeHtml(rq.returnStation) + '</small>';
         }
@@ -1783,6 +1875,9 @@
         var phoneInfo = phoneForLink
           ? '<br><a href="tel:' + escapeHtml(phoneForLink) + '">' + escapeHtml(studentPhone) + '</a>'
           : '<br><small>Phone unavailable</small>';
+=======
+        if (rq.returnStation) admReturn += '<br><small style="color:var(--text-muted);font-size:0.75rem;">📍 Returned at ' + escapeHtml(rq.returnStation) + '</small>';
+>>>>>>> 9bd4f4dc5f274e542eaa44a6fbba90e97ee1c9b1
         rHtml += "<tr>" +
           "<td>LN-" + rq.id + "</td>" +
           "<td>" + escapeHtml(rq.student || state.user.name) + "<br><small>" +
@@ -2337,6 +2432,26 @@
         return;
       }
 
+      if (t.matches("[data-verify-student]")) {
+        var verifyId = t.getAttribute("data-verify-student");
+        var verifyDecision = t.getAttribute("data-verify-decision");
+        var verifyNote = window.prompt(verifyDecision === "approved"
+          ? "Optional note:" : "Reason for rejecting this ID (shown to the student):");
+        if (verifyNote === null) return;
+        if (verifyDecision === "rejected" && !verifyNote.trim()) {
+          showToast("Enter a reason before rejecting.", "error");
+          return;
+        }
+        apiRequest("student-verification-review", {
+          method: "PATCH",
+          body: { id: verifyId, decision: verifyDecision, note: verifyNote.trim() }
+        }).then(function () {
+          showToast(verifyDecision === "approved" ? "Student approved. They can now log in." : "Sign-up rejected.", "success");
+          return loadAdminUsers();
+        }).catch(showRequestError);
+        return;
+      }
+
       if (t.matches("[data-undo-provider-application]")) {
         var undoAppId = t.getAttribute("data-undo-provider-application");
         if (!window.confirm("Undo decision and move this application back to pending?")) return;
@@ -2663,6 +2778,15 @@
             showToast("Payment verified and rental marked as picked up.", "success");
             return Promise.all([loadRentals(), loadInventory()]);
           }).catch(showRequestError);
+        return;
+      }
+
+      if (t.matches("[data-rental-chat]")) {
+        openRentalChat(t.getAttribute("data-rental-chat"));
+        return;
+      }
+      if (t.id === "btnCloseRentalChat") {
+        closeRentalChat();
         return;
       }
 
@@ -3255,6 +3379,7 @@
           showToast("Passwords do not match.", "error");
           return;
         }
+<<<<<<< HEAD
         var campusIdPhoto = $("regCampusIdPhoto").files[0];
         if (!campusIdPhoto || !["image/jpeg", "image/png", "image/webp"].includes(campusIdPhoto.type) ||
             campusIdPhoto.size > 4 * 1024 * 1024) {
@@ -3266,12 +3391,27 @@
         submitButton.textContent = "Submitting...";
         readFileAsDataUrl(campusIdPhoto).then(function (photoData) {
           return apiRequest("register", {
+=======
+        var idFile = $("regIdPhoto").files[0];
+        if (!idFile || idFile.size > 4 * 1024 * 1024 ||
+            !["image/jpeg", "image/png", "image/webp"].includes(idFile.type)) {
+          showToast("Choose a JPEG, PNG, or WebP photo of your ID no larger than 4 MB.", "error");
+          return;
+        }
+        var idReader = new FileReader();
+        idReader.onerror = function () {
+          showToast("The ID image could not be read. Choose it again and retry.", "error");
+        };
+        idReader.onload = function () {
+          apiRequest("register", {
+>>>>>>> 9bd4f4dc5f274e542eaa44a6fbba90e97ee1c9b1
             method: "POST",
             body: {
               name: $("regName").value.trim(),
               studentId: $("regSid").value.trim(),
               email: $("regEmail").value.trim(),
               phone: $("regPhone").value.trim(),
+<<<<<<< HEAD
               school: CAMPUS_NAME,
               program: $("regProgram").value.trim(),
               password: $("regPass").value,
@@ -3292,6 +3432,20 @@
           submitButton.disabled = false;
           submitButton.textContent = "Create Student Account ➔";
         });
+=======
+              school: "Cebu Technological University - Daanbantayan Campus",
+              program: $("regProgram").value.trim(),
+              password: $("regPass").value,
+              idPhoto: idReader.result
+            }
+          }).then(function () {
+            hideModal("registerModal");
+            $("registerForm").reset();
+            showToast("Account created. An administrator will verify your ID before you can log in.", "success");
+          }).catch(showRequestError);
+        };
+        idReader.readAsDataURL(idFile);
+>>>>>>> 9bd4f4dc5f274e542eaa44a6fbba90e97ee1c9b1
       });
     }
 
@@ -3377,6 +3531,7 @@
             contactPhone: $("rentPhone").value.trim(),
             pickupStation: $("rentPickupStation").value,
             pickupTime: pickupTimeVal,
+            pickupStation: $("rentPickupStation").value,
             returnTime: "05:00 PM",
             days: days,
             paymentMethod: $("rentPay").value
@@ -3571,6 +3726,21 @@
         var activeChip = document.querySelector("#browseCatChips .chip.active");
         var cat = activeChip ? activeChip.getAttribute("data-bcat") : "all";
         renderCatalog("browseGrid", cat, this.value);
+      });
+    }
+
+    if ($("rentalChatForm")) {
+      $("rentalChatForm").addEventListener("submit", function (e) {
+        e.preventDefault();
+        var text = $("rentalChatInput").value.trim();
+        if (!text || !rentalChatState.id) return;
+        apiRequest("rental-chat&id=" + encodeURIComponent(rentalChatState.id), {
+          method: "POST",
+          body: { message: text }
+        }).then(function () {
+          $("rentalChatInput").value = "";
+          return loadRentalChat();
+        }).catch(showRequestError);
       });
     }
 
